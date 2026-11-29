@@ -8,9 +8,6 @@ const pool = require('../../config/database');
  * Los correos no se envian directamente por SMTP en este modulo; se insertan
  * en la tabla mail_outbox con estado PENDIENTE. Un proceso separado (o el
  * mismo servidor en produccion) puede leer la cola y enviarlos via SMTP.
- *
- * En entorno de desarrollo, el token de recuperacion se devuelve en la
- * respuesta HTTP para pruebas; en produccion se inserta en mail_outbox.
  */
 class MailOutboxService {
     async encolar({ toEmail, toName, subject, bodyText, bodyHtml, template, templateData }) {
@@ -32,7 +29,7 @@ class MailOutboxService {
         return result.rows[0];
     }
 
-    async listar({ estado = null, limite = 100 } = {}) {
+    async listar({ estado = null, limite = 100, paginado = false, offset = 0 } = {}) {
         const conditions = [];
         const params = [];
 
@@ -45,17 +42,20 @@ class MailOutboxService {
             ? `WHERE ${conditions.join(' AND ')}`
             : '';
 
+        const safeLimit = Math.max(1, Math.min(Number(limite) || 100, 500));
+        const safeOffset = Math.max(0, Math.floor(Number(offset) || 0));
+
         const result = await pool.query(
             `SELECT id, to_email, to_name, subject, template, status, intentos,
                     enviado_en, error, created_at
              FROM mail_outbox
              ${where}
              ORDER BY created_at DESC
-             LIMIT $${params.length + 1}`,
-            [...params, Math.max(1, Math.min(Number(limite) || 100, 500))]
+             LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+            [...params, safeLimit, safeOffset]
         );
 
-        return result.rows.map(row => ({
+        const rows = result.rows.map(row => ({
             id: row.id,
             toEmail: row.to_email,
             toName: row.to_name,
@@ -67,6 +67,20 @@ class MailOutboxService {
             error: row.error,
             createdAt: row.created_at
         }));
+
+        if (!paginado) return rows;
+
+        const count = await pool.query(
+            `SELECT COUNT(*)::int AS total FROM mail_outbox ${where}`,
+            params
+        );
+
+        return {
+            rows,
+            total: count.rows[0] ? Number(count.rows[0].total) : 0,
+            offset: safeOffset,
+            limit: safeLimit
+        };
     }
 
     async marcarEnviado(id) {
@@ -89,45 +103,6 @@ class MailOutboxService {
         );
     }
 
-    /**
-     * Crea una entrada de recuperacion de clave en el outbox.
-     * Devuelve el token para desarrollo (para pruebas sin SMTP).
-     */
-    async crearRecuperacionClave({ toEmail, toName, token, expiresAt }) {
-        const bodyText = `
-Hola ${toName || 'Usuario'},
-
-Has solicitado la recuperacion de tu contrasena en el Sistema de Nomina.
-
-Token de recuperacion: ${token}
-Valido hasta: ${expiresAt}
-
-Si no solicitaste este cambio, ignora este mensaje.
-
---- Sistema de Nomina
-        `;
-
-        const bodyHtml = `
-<h2>Recuperacion de Contrasena</h2>
-<p>Hola <strong>${toName || 'Usuario'}</strong>,</p>
-<p>Has solicitado la recuperacion de tu contrasena en el Sistema de Nomina.</p>
-<p><strong>Token de recuperacion:</strong> <code>${token}</code></p>
-<p><strong>Valido hasta:</strong> ${expiresAt}</p>
-<p>Si no solicitaste este cambio, ignora este mensaje.</p>
-<hr>
-<p><small>Sistema de Nomina</small></p>
-        `;
-
-        return this.encolar({
-            toEmail,
-            toName,
-            subject: 'Recuperacion de contrasena - Sistema de Nomina',
-            bodyText,
-            bodyHtml,
-            template: 'recuperacion_clave',
-            templateData: { token, expiresAt, toName }
-        });
-    }
 }
 
 module.exports = MailOutboxService;

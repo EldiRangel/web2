@@ -98,9 +98,10 @@ CREATE INDEX IF NOT EXISTS user_profiles_profile_id_idx
     ON user_profiles (profile_id);
 
 INSERT INTO profiles (name, description, active) VALUES
-    ('admin',  'Acceso total al sistema', TRUE),
-    ('editor', 'Puede crear y editar contenido', TRUE),
-    ('viewer', 'Solo puede consultar informacion', TRUE)
+    ('admin',    'Acceso total al sistema', TRUE),
+    ('editor',   'Puede crear y editar contenido', TRUE),
+    ('viewer',   'Solo puede consultar informacion', TRUE),
+    ('empleado', 'Portal del empleado: consulta su propia informacion', TRUE)
 ON CONFLICT DO NOTHING;
 
 -- ----------------------------------------------------------------------------

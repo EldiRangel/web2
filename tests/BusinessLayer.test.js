@@ -7,6 +7,8 @@ const { createMethodRegistry } = require('../server/src/dispatcher/registerMetho
 
 const EXPECTED_METHODS = [
     'Nomina.Empleados.listar',
+    'Nomina.Empleados.crear',
+    'Nomina.Empleados.actualizar',
     'Nomina.Empleados.consultar',
     'Nomina.Salarios.consultar',
     'Nomina.Bonos.listar',
@@ -24,7 +26,7 @@ const EXPECTED_METHODS = [
     'Nomina.NominaDefinitiva.cerrar'
 ];
 
-test('registra las diez operaciones reales de nomina', () => {
+test('registra las operaciones reales de nomina', () => {
     const registry = createMethodRegistry({ repository: {} });
     const keys = registry.list().map(entry => entry.key);
 
@@ -58,6 +60,212 @@ test('Empleados.listar delega en el repositorio y no usa el modo pendiente', asy
     assert.equal(result.length, 1);
     assert.equal(result[0].codigo, 'DEMO-001');
     assert.equal(result[0].pendiente, undefined);
+});
+
+test('Empleados.crear valida el salario y delega en el repositorio', async () => {
+    let received = null;
+    const repository = {
+        async createEmployee(input) {
+            received = input;
+            return {
+                id: 5,
+                employeeCode: input.codigo,
+                name: input.nombre,
+                email: input.correo,
+                position: input.puesto,
+                department: input.departamento,
+                hireDate: input.fechaIngreso,
+                status: 'ACTIVO'
+            };
+        }
+    };
+
+    const registry = createMethodRegistry({ repository });
+    const method = registry.resolve('Nomina', 'Empleados', 'crear');
+
+    await assert.rejects(
+        method.execute({
+            codigo: 'NUEVO-1',
+            nombre: 'Nuevo Empleado',
+            fechaIngreso: '2026-11-27',
+            paymentType: 'FIJO'
+        }),
+        /salario base/
+    );
+
+    const result = await method.execute({
+        codigo: ' NUEVO-1 ',
+        nombre: ' Nuevo Empleado ',
+        correo: 'nuevo@example.com',
+        puesto: 'Analista',
+        departamento: 'Sistemas',
+        fechaIngreso: '2026-11-27',
+        paymentType: 'FIJO',
+        payFrequency: 'MENSUAL',
+        salarioBase: 1500
+    });
+
+    assert.equal(received.codigo, 'NUEVO-1');
+    assert.equal(received.nombre, 'Nuevo Empleado');
+    assert.equal(received.salarioBase, 1500);
+    assert.equal(result.codigo, 'NUEVO-1');
+    assert.equal(result.estado, 'ACTIVO');
+});
+
+test('Empleados.actualizar valida el salario y delega en el repositorio', async () => {
+    let received = null;
+    const repository = {
+        async updateEmployee(input) {
+            received = input;
+            return {
+                id: input.empleadoId,
+                employeeCode: input.codigo,
+                name: input.nombre,
+                email: input.correo,
+                position: input.puesto,
+                department: input.departamento,
+                hireDate: input.fechaIngreso,
+                status: 'ACTIVO',
+                paymentType: input.paymentType,
+                payFrequency: input.payFrequency,
+                hourlyRate: input.hourlyRate,
+                monthlyHours: input.monthlyHours,
+                salarioBase: input.salarioBase
+            };
+        }
+    };
+
+    const registry = createMethodRegistry({ repository });
+    const method = registry.resolve('Nomina', 'Empleados', 'actualizar');
+    const base = {
+        empleadoId: 14,
+        codigo: ' PERSONAL-001 ',
+        nombre: ' Cesar Benchimol ',
+        fechaIngreso: '2023-10-11',
+        paymentType: 'FIJO',
+        salarioBase: -1
+    };
+
+    await assert.rejects(method.execute(base), /salario base debe ser mayor que cero/);
+
+    const result = await method.execute(
+        { ...base, salarioBase: 112, salarioDesde: '2026-11-01' },
+        { userId: 9 }
+    );
+
+    assert.equal(received.codigo, 'PERSONAL-001');
+    assert.equal(received.nombre, 'Cesar Benchimol');
+    assert.equal(received.salarioBase, 112);
+    assert.equal(received.salarioDesde, '2026-11-01');
+    assert.equal(received.actualizadoPor, 9);
+    assert.equal(result.salarioBase, 112);
+});
+
+test('PayrollRepository.createPeriod calcula el mes y rechaza rangos invalidos', async () => {
+    const PayrollRepository = require('../server/src/repositories/PayrollRepository');
+    let captured = null;
+    let duplicate = false;
+
+    const repository = new PayrollRepository({
+        db: {
+            async query(sql, params) {
+                if (/INSERT INTO pay_periods/.test(sql)) {
+                    if (duplicate) {
+                        throw Object.assign(new Error('duplicado'), { code: '23505' });
+                    }
+                    captured = params;
+                    return {
+                        rows: [{
+                            id: 9,
+                            code: params[0],
+                            period_type: 'MENSUAL',
+                            start_date: params[1],
+                            end_date: params[2],
+                            payment_date: params[3],
+                            status: 'ABIERTO'
+                        }]
+                    };
+                }
+                return { rows: [] };
+            }
+        }
+    });
+
+    await assert.rejects(
+        repository.createPeriod({ periodo: '11-2026', fechaInicio: '2026-11-01', fechaFin: '2026-11-30' }),
+        /YYYY-MM/
+    );
+    await assert.rejects(
+        repository.createPeriod({ periodo: '2026-11', fechaInicio: '2026-11-01', fechaFin: '2026-11-15' }),
+        /debe ir del/
+    );
+
+    const created = await repository.createPeriod({
+        periodo: '2026-11',
+        fechaInicio: '2026-11-01',
+        fechaFin: '2026-11-30'
+    });
+
+    assert.equal(created.code, '2026-11');
+    assert.equal(created.endDate, '2026-11-30');
+    assert.deepEqual(captured, ['2026-11', '2026-11-01', '2026-11-30', null]);
+
+    duplicate = true;
+    await assert.rejects(
+        repository.createPeriod({ periodo: '2026-11', fechaInicio: '2026-11-01', fechaFin: '2026-11-30' }),
+        /Ya existe el periodo/
+    );
+});
+
+test('upsertEmployeeUser vincula el usuario a la persona del empleado', async () => {
+    const PayrollRepository = require('../server/src/repositories/PayrollRepository');
+    let userInsert = null;
+    let profileInsert = null;
+
+    const client = {
+        async query(sql, params) {
+            if (/SELECT e\.id, e\.person_id, e\.status/.test(sql)) {
+                return {
+                    rows: [{
+                        id: 14,
+                        person_id: 5,
+                        status: 'ACTIVO',
+                        name: 'Cesar Benchimol',
+                        email: 'cesar@empresa.com'
+                    }]
+                };
+            }
+            if (/SELECT id FROM profiles/.test(sql)) return { rows: [{ id: 4 }] };
+            if (/SELECT id FROM users/.test(sql)) return { rows: [] };
+            if (/INSERT INTO users/.test(sql)) {
+                userInsert = params;
+                return { rows: [{ id: 20 }] };
+            }
+            if (/INSERT INTO user_profiles/.test(sql)) {
+                profileInsert = params;
+                return { rows: [] };
+            }
+            return { rows: [] };
+        },
+        release() {}
+    };
+
+    const repository = new PayrollRepository({
+        db: { async connect() { return client; } }
+    });
+
+    const result = await repository.upsertEmployeeUser({
+        empleadoId: 14,
+        passwordHash: 'hash-seguro'
+    });
+
+    assert.equal(result.accion, 'creado');
+    assert.equal(result.userId, 20);
+    assert.equal(result.email, 'cesar@empresa.com');
+    assert.equal(userInsert[0], 'Cesar Benchimol');
+    assert.equal(userInsert[1], 'cesar@empresa.com');
+    assert.equal(userInsert[3], 5);
+    assert.deepEqual(profileInsert, [20, 4]);
 });
 
 test('la validacion real de prenomina rechaza periodos mal formados', () => {

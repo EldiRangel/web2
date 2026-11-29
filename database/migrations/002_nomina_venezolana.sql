@@ -52,19 +52,17 @@ CREATE TABLE IF NOT EXISTS despido (
 );
 
 -- ----------------------------------------------------------------------------
--- Campos auxiliares en employees para prorrateo y despido
+-- Campos auxiliares en employees para prorrateo y despido.
+-- `hire_date`, `payment_type` y `monthly_hours` ya viven en payroll.sql:
+-- no se duplican con fecha_ingreso / tipo_pago / horas_mensuales.
 -- ----------------------------------------------------------------------------
 ALTER TABLE employees
-    ADD COLUMN IF NOT EXISTS fecha_ingreso DATE,
-    ADD COLUMN IF NOT EXISTS fecha_cese DATE,
-    ADD COLUMN IF NOT EXISTS tipo_pago VARCHAR(20) NOT NULL DEFAULT 'FIJO' CHECK (tipo_pago IN ('FIJO', 'POR_HORA')),
-    ADD COLUMN IF NOT EXISTS horas_mensuales NUMERIC(6,2) NOT NULL DEFAULT 160;
+    ADD COLUMN IF NOT EXISTS fecha_cese DATE;
 
--- Sincronizar fecha_ingreso con hire_date si existe
-UPDATE employees SET fecha_ingreso = hire_date WHERE fecha_ingreso IS NULL;
-
--- Hacer fecha_ingreso NOT NULL despues de poblar
-ALTER TABLE employees ALTER COLUMN fecha_ingreso SET NOT NULL;
+UPDATE employees
+   SET fecha_cese = termination_date
+ WHERE fecha_cese IS NULL
+   AND termination_date IS NOT NULL;
 
 -- ----------------------------------------------------------------------------
 -- Semillas: conceptos de ley venezolanos
@@ -85,6 +83,18 @@ ON CONFLICT (codigo) DO NOTHING;
 -- ----------------------------------------------------------------------------
 -- Semillas: tipos de aporte de ley
 -- ----------------------------------------------------------------------------
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+         WHERE conname = 'tipo_aporte_ley_concepto_nombre_key'
+    ) THEN
+        ALTER TABLE tipo_aporte_ley
+            ADD CONSTRAINT tipo_aporte_ley_concepto_nombre_key
+            UNIQUE (concepto_id, nombre);
+    END IF;
+END $$;
+
 INSERT INTO tipo_aporte_ley (concepto_id, nombre, porcentaje, tope_salario, active)
 SELECT c.id,
        v.nombre,
@@ -96,10 +106,10 @@ CROSS JOIN (VALUES
     ('SSO',                  'Seguro Social Obrero (Empleado)',              0.0400, NULL::numeric),
     ('PARO_FORZOSO',         'Paro Forzoso (Empleado)',                      0.0200, NULL::numeric),
     ('FAOV',                 'Fondo de Ahorro Vivienda (Empleado)',          0.0200, NULL::numeric),
-    ('APORTE_PATRONAL_SSO',  'Aporte Patronal SSO + Inces + Vacaciones + etc', 0.1625, NULL::numeric),
+    ('APORTE_PATRONAL_SSO',  'Aporte Patronal SSO + Inces + Vacaciones + etc', 0.1725, NULL::numeric),
     ('APORTE_PATRONAL_FAOV', 'Aporte Patronal FAOV',                         0.0200, NULL::numeric)
 ) AS v(codigo, nombre, porcentaje, tope_salario)
 WHERE c.codigo = v.codigo
-ON CONFLICT DO NOTHING;
+ON CONFLICT (concepto_id, nombre) DO NOTHING;
 
 COMMIT;

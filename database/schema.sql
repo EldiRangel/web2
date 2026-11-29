@@ -37,7 +37,8 @@ END$$;
 CREATE INDEX IF NOT EXISTS "IDX_session_expire" ON "session" ("expire");
 
 INSERT INTO profiles (name, description) VALUES
-    ('admin',  'Acceso total al sistema'),
-    ('editor', 'Puede crear y editar contenido'),
-    ('viewer', 'Solo puede consultar informacion')
+    ('admin',    'Acceso total al sistema'),
+    ('editor',   'Puede crear y editar contenido'),
+    ('viewer',   'Solo puede consultar informacion'),
+    ('empleado', 'Portal del empleado: consulta su propia informacion')
 ON CONFLICT DO NOTHING;

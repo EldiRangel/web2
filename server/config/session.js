@@ -7,10 +7,13 @@ const pool    = require('./database');
 const isProduction = process.env.NODE_ENV === 'production';
 const cookieName   = process.env.SESSION_COOKIE_NAME || 'sid';
 const sessionSecret = process.env.SESSION_SECRET || 'dev-secret-change-me';
+const { cookiePolicy } = require('./environment');
 
-// En produccion no se acepta el secreto de desarrollo.
-if (isProduction && !process.env.SESSION_SECRET) {
-    throw new Error('SESSION_SECRET es obligatorio cuando NODE_ENV=production');
+// En produccion no se acepta el secreto de desarrollo ni uno corto.
+if (isProduction && (!process.env.SESSION_SECRET || sessionSecret.length < 16)) {
+    throw new Error(
+        'SESSION_SECRET es obligatorio y debe tener al menos 16 caracteres cuando NODE_ENV=production'
+    );
 }
 
 const sessionMiddleware = session({
@@ -26,9 +29,8 @@ const sessionMiddleware = session({
     rolling: true,
     cookie: {
         httpOnly: true,
-        secure:   isProduction,
-        sameSite: isProduction ? 'none' : 'lax',
-        maxAge:   parseInt(process.env.SESSION_MAX_AGE || '3600000', 10)
+        ...cookiePolicy(),
+        maxAge: parseInt(process.env.SESSION_MAX_AGE || '3600000', 10)
     }
 });
 

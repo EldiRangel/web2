@@ -1,615 +1,350 @@
-# Login con Express Session + seguridad por permisos
+# Nómina — Express Session + PostgreSQL
 
-Proyecto de login con Node.js, Express, Express Session y PostgreSQL. Sobre el
-login existente se agrego un modelo de seguridad por perfiles, metodos y
-opciones, un objeto `Security` y un unico Dispatcher de operaciones de negocio.
-Tambien se implemento en PostgreSQL el modelo de datos de nomina del diagrama
-(`PAY_PERIODS`, `PAYROLL_RUNS`, `EMPLOYEES`, etc.) y las operaciones de nomina
-ahora persisten y consultan datos reales.
+API de autenticación y nómina con Express, Express Session y PostgreSQL. El
+frontend es una SPA con Vite + React + React Router. React sirve `/login`, el
+panel (`/`, `/dashboard`), todas las pantallas de gestión y `/mi-cuenta`. Ya no
+hay frontend vanilla, rutas `/legacy` ni recuperación de contraseña: si no
+existe build de React, las páginas responden 503 indicando cómo generarlo.
 
-El frontend fue migrado de Web Components a React con Vite. Express, Express
-Session, PostgreSQL, `Security` y el Dispatcher conservan el mismo contrato y
-las mismas rutas de API. La carpeta `client/` se conserva como referencia, pero
-ya no se sirve.
+La autorización se resuelve siempre en servidor: la identidad sale de la cookie
+`sid` HttpOnly y los perfiles/permisos se revalidan contra PostgreSQL en cada
+petición. El cliente nunca envía `userId`, `profileId` ni banderas de permiso.
 
-El login anterior sigue usando las mismas rutas y el mismo objeto de sesion:
+---
 
-```js
-req.session.user = {
-    UserID: 1,
-    Name: 'Ana Torres',
-    Profile: [{ id: 1, name: 'admin' }, ...]
-};
+## 1. Requisitos y configuración
+
+- Node.js 18+ y PostgreSQL.
+- Copia `.env.example` a `.env` y completa `DB_PASSWORD`.
+
+```bash
+cp .env.example .env
+npm install
 ```
 
-La lista `Profile` de la sesion es solo informativa. Para autorizar, el servidor
-consulta nuevamente en PostgreSQL los perfiles activos y los permisos vigentes.
-No se guardan permisos en la sesion ni se aceptan `userId`, `profileId` o
-`allowed` enviados por el cliente.
+Variables importantes:
 
-## Flujo del Dispatcher
-
-1. El cliente hace `POST /api/dispatcher`.
-2. `authMiddleware` valida la sesion de Express Session y construye
-   `req.securityContext` en el servidor.
-3. `Security.execMethod(json, context)` valida la solicitud.
-4. Se consultan el usuario, sus perfiles activos y la operacion en PostgreSQL.
-5. Se verifica que subsistema, clase y metodo existan, esten activos y
-   relacionados correctamente.
-6. Se aplican los permisos de metodo de todos los perfiles activos.
-7. Si esta autorizado, se busca la funcion en el registro interno.
-8. Se validan los parametros y se ejecuta solo la funcion registrada.
-9. El Dispatcher responde JSON con un codigo HTTP apropiado.
-
-## Modelo de datos
-
-La migracion `database/security.sql` reutiliza las tablas existentes y no
-renombra ni borra datos del login.
-
-| Entidad del diagrama | Implementacion |
+| Variable | Uso |
 |---|---|
-| `person` | Tabla nueva. Se vincula uno-a-uno con `users` mediante `users.person_id` (unico). |
-| `user` | Tabla existente `users`. Se le agregan `person_id` y `active`. |
-| `profile` | Tabla existente `profiles`. Se le agrega `active`. |
-| `user_profile` | Tabla existente `user_profiles`. Se le agrega `active`. |
-| `subsystem` | Tabla nueva. |
-| `class` | Tabla nueva `"class"`. |
-| `method` | Tabla nueva. |
-| `option` | Tabla nueva `"option"`. |
-| `permission_method` | Tabla nueva con `allowed BOOLEAN NOT NULL`. |
-| `permission_option` | Tabla nueva con `allowed BOOLEAN NOT NULL`. |
+| `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | Conexión a PostgreSQL |
+| `SESSION_SECRET` | Firma de la sesión (obligatoria en producción, mínimo 16 caracteres) |
+| `JWT_SECRET` | Firma de refresh tokens HS256 (obligatoria en producción, mínimo 32 caracteres) |
+| `NODE_ENV` | `development` para laboratorio; `production` activa la validación de secretos |
+| `COOKIE_SECURE`, `COOKIE_SAMESITE` | Política de cookies; en HTTP/LAN usar `false` / `lax` |
+| `TRUST_PROXY` | `false` si el servidor está expuesto directamente; `1` detrás de un proxy |
+| `CORS_ORIGIN` | Orígenes externos permitidos (separados por coma). Vacío = solo mismo origen |
 
-Relaciones principales:
+---
 
-- `person 1 -- 0..1 user` mediante `users.person_id UNIQUE`.
-- `user N:M profile` mediante `user_profiles`.
-- `subsystem 1:N class 1:N method`.
-- `subsystem 1:N option`.
-- `profile N:M method` mediante `permission_method`.
-- `profile N:M option` mediante `permission_option`.
+## 2. Base de datos
 
-### Modelo de nomina
+### Base existente
 
-La migracion `database/payroll.sql` implementa las trece entidades del diagrama
-de nomina. Reutiliza `person` para la identidad del empleado y `users` para
-auditar quien calcula y cierra una nomina.
+Si la base ya tenía las tablas creadas manualmente, marca el estado actual para
+que el runner no intente reaplicar migraciones ya ejecutadas:
 
-| Entidad del diagrama | Tabla implementada |
-|---|---|
-| `PAY_PERIODS` | `pay_periods` |
-| `PAYROLL_RUNS` | `payroll_runs` |
-| `EMPLOYEES` | `employees` (vinculada a `person`) |
-| `BONUS_ENTRIES` | `bonus_entries` |
-| `EMPLOYEE_LOANS` | `employee_loans` |
-| `LOAN_INSTALLMENTS` | `loan_installments` |
-| `EMPLOYEE_DEDUCTIONS` | `employee_deductions` |
-| `OVERTIME_ENTRIES` | `overtime_entries` |
-| `EMPLOYEE_COMPENSATIONS` | `employee_compensations` |
-| `PAYROLL_CONCEPTS` | `payroll_concepts` |
-| `PAYROLL_RESULTS` | `payroll_results` |
-| `PAYROLL_LINES` | `payroll_lines` |
-| `PAYROLL_PAYMENTS` | `payroll_payments` |
-
-Relaciones principales:
-
-- `person 1 -- 0..1 employee` mediante `employees.person_id UNIQUE`.
-- `pay_periods 1:N payroll_runs`; un solo run activo por periodo y tipo.
-- `payroll_runs 1:N payroll_results`; un resultado por empleado y run.
-- `payroll_results 1:N payroll_lines` y `payroll_results 1:1 payroll_payments`.
-- `payroll_concepts 1:N payroll_lines` y clasifica cada linea como percepcion
-  o deduccion.
-- `employees 1:N bonus_entries`, `overtime_entries`, `employee_deductions`,
-  `employee_compensations` y `employee_loans`.
-- `employee_loans 1:N loan_installments`; cada cuota pertenece a un
-  `pay_periods`.
-- `employees 1:N payroll_results` y `employees 1:N payroll_payments`.
-
-Los importes usan `NUMERIC(14,2)`, las cantidades y tarifas `NUMERIC(14,4)`, y
-los estados estan restringidos con `CHECK` (por ejemplo, un periodo solo puede
-estar `ABIERTO`, `CALCULADO`, `CERRADO` o `CANCELADO`).
-
-Las claves de permiso son:
-
-```text
-permission_method: subsystemId_classId_methodId_profileId
-permission_option: subsystemId_optionId_profileId
+```bash
+npm run db:baseline
+npm run db:migrate
 ```
 
-`permission_method` usa una PK compuesta por los cuatro identificadores y claves
-foraneas compuestas para garantizar que el metodo pertenezca a la clase y que la
-clase pertenezca al subsistema. `permission_option` garantiza que la opcion
-pertenezca al subsistema. `allowed` guarda explicitamente `true` o `false`.
+### Base nueva
 
-Para conservar los nombres del diagrama sin duplicar datos se crean las vistas
-de solo lectura `"user"`, `profile` y `user_profile`, que apuntan a las tablas
-existentes.
+```bash
+npm run db:migrate
+```
 
-## Politica de autorizacion
+`db:migrate` ejecuta los scripts en orden fijo y registra cada uno en
+`schema_migrations`:
 
-Se aplica esta politica cuando un usuario tiene varios perfiles activos:
+1. `database/schema.sql`
+2. `database/security.sql`
+3. `database/security_advanced.sql`
+4. `database/payroll.sql`
+5. `database/migrations/001_payment_model.sql`
+6. `database/migrations/002_nomina_venezolana.sql`
+7. `database/migrations/003_mail_outbox.sql`
+8. `database/migrations/004_empleados_crear.sql`
+9. `database/migrations/005_portal_empleado.sql`
+10. `database/migrations/006_integridad_datos.sql`
+11. `database/migrations/007_editar_empleado.sql`
+12. `database/migrations/008_solicitudes_prestamo.sql`
 
-- **Denegacion por defecto:** sin una concesion explicita no se autoriza.
-- **Denegacion prevalente:** si cualquier perfil activo tiene
-  `allowed = false` para la combinacion, se rechaza aunque otro perfil conceda.
-- **Concesion suficiente:** basta un `allowed = true` de un perfil activo,
-  siempre que no exista una denegacion explicita.
-- **Ausencia de fila:** no concede ni deniega; no suma.
+Un script ya aplicado se omite. Si el archivo cambió después de aplicarse, el
+runner se detiene con un error: las migraciones aplicadas no se modifican, se
+crea una nueva.
 
-Vigencia de los mapas:
+### Cuenta inicial (sin datos demo)
 
-- `permissionMethodMap` y `permissionOptionMap` son `Map` en memoria.
-- Se actualizan en cada ejecucion y en `refreshUserPermissions(userId)`.
-- La decision de `execMethod` **siempre** se toma con los permisos leidos de
-  PostgreSQL en esa solicitud. Por eso una revocacion administrativa se aplica
-  de inmediato, aunque el mapa tuviera un valor anterior.
-- La administracion de permisos no tiene endpoints HTTP. Se hace por SQL o por
-  codigo de confianza (`SecurityRepository.upsertMethodPermission`, etc.).
+```bash
+SEED_ADMIN_EMAIL=tu@correo.com SEED_ADMIN_PASSWORD=tu-clave npm run db:bootstrap-admin
+```
 
-## Estructura relevante
+Ya no existen cuentas de demostración. El registro público crea únicamente el
+perfil `empleado`; el comando anterior crea un administrador solo si se
+proporcionan credenciales explícitas. `SEED_ADMIN_NAME` es opcional (por defecto
+`Administrador`). El script **nunca** sobreescribe la contraseña de un usuario
+existente y, con `NODE_ENV=production`, exige además `ALLOW_ADMIN_SEED=true`.
+
+### Purga de datos demo históricos
+
+```bash
+node database/purgeDemo.js --dry-run   # solo informa
+npm run db:purge-demo                  # elimina usuarios y empleados ficticios
+```
+
+Se conserva para limpiar bases antiguas. Borra credenciales conocidas, sesiones,
+tokens y empleados `DEMO-001` a `DEMO-004` con sus cálculos; conserva catálogos,
+perfiles y datos reales. También se ejecuta automáticamente al migrar, salvo
+que se pase `--with-demo` explícitamente.
+
+---
+
+## 3. Arranque
+
+```bash
+npm start          # o: npm run dev (nodemon)
+```
+
+El servidor escucha en `0.0.0.0` y muestra un solo enlace al arrancar. Esa misma
+URL sirve para todos: el personal administrativo entra al panel y los empleados
+son redirigidos automáticamente a `/mi-cuenta`.
+
+| Uso | URL |
+|---|---|
+| Acceso único (administrativos y empleados) | `http://192.168.31.74:3000/` |
+
+Las rutas `/empleados`, `/prenomina`, `/nomina`, `/bonos`, etc. se alcanzan desde
+la navegación del panel. El login es único y está en React (`/login`); no hay
+opción de recuperación de contraseña. Desde la misma PC también funciona
+`http://localhost:3000/`.
+
+### Frontend React
+
+```bash
+npm run build:react   # genera frontend/dist (ignorado por Git)
+npm run dev:react     # servidor Vite para trabajo local
+```
+
+Express sirve el build desde `frontend/dist` y monta sus assets en `/assets`.
+El router usa `BrowserRouter`: `/login` es público; `/`, `/dashboard`,
+`/empleados`, `/prenomina`, `/nomina`, `/bonos`, `/horas-extra`, `/tiempo`,
+`/prestamos`, `/conceptos`, `/despidos`, `/reportes` y `/correos` exigen sesión
+de gestión; `/mi-cuenta` exige el perfil `empleado`. El
+sidebar, la topbar, la navegación inferior, el selector de periodo, el panel y
+todas las pantallas son React. La hoja de estilos y la capa compartida de API e
+iconos viven en `frontend/src` (`styles.css`, `apiCore.js`, `uiCore.js`). Las
+preferencias de columnas, densidad y filas por
+página de empleados se guardan en `localStorage`; el token de acceso y el CSRF
+siguen en memoria/meta, nunca en `localStorage`.
+
+El panel administrativo usa el mismo frontend en escritorio y móvil: el menú
+lateral pasa a un cajón deslizante por debajo de 1024 px, las rejillas se
+simplifican a una columna por debajo de 860 px y las tablas se convierten en
+tarjetas etiquetadas por debajo de 600 px. El portal del empleado es mobile-first
+y comparte la misma hoja de estilos.
+
+`npm run start:prod` ya **no fuerza** `NODE_ENV=production`: el entorno se toma
+de `.env`. Para un despliegue real HTTPS configura `NODE_ENV=production`,
+`SESSION_SECRET`, `JWT_SECRET`, `DB_PASSWORD`, `TRUST_PROXY=1` y
+`COOKIE_SECURE=true`.
+
+---
+
+## 4. Perfiles
+
+| Perfil | Alcance |
+|---|---|
+| `admin` | Todo, incluido cerrar nómina y administrar empleados |
+| `editor` | Todo excepto cerrar nómina |
+| `viewer` | Solo consultas; `POST /api/payroll/despidos` devuelve 403 |
+| `empleado` | Únicamente su propia información del portal móvil |
+
+El registro público (`POST /api/auth/register`) **siempre** asigna `empleado`.
+Enviar `profiles: ["admin"]` (o `editor`/`viewer`) devuelve `403`. Los perfiles
+de gestión los asigna un administrador directamente en PostgreSQL.
+
+Un usuario con perfil `empleado` es redirigido a `/mi-cuenta`; el personal de
+gestión ve el panel en `/`. Las páginas privadas se entregan solo con sesión
+válida y revalidada.
+
+### Cómo entra un empleado
+
+Registrar un empleado **no crea usuario**. Para habilitarlo, el administrador
+abre **Empleados → Editar** y usa **Crear acceso** (o **Cambiar contraseña**).
+Esa acción crea un `users` con la **misma persona** del empleado y el perfil
+`empleado`, que es lo que valida `/mi-cuenta`. La ficha debe tener correo; si
+no lo tiene, se guarda primero en el mismo formulario. El empleado entra
+después en `/login` con ese correo y la contraseña asignada.
+
+Un registro público con perfil `empleado` que no esté vinculado a una ficha
+recibe `403` en `/mi-cuenta`; el administrador puede reutilizarlo desde
+**Crear acceso**, que lo vincula a la persona correcta y resetea su clave.
+
+### Solicitudes de préstamo
+
+Desde **Mi cuenta → Préstamos** el empleado envía monto, número de cuotas
+(máximo 24) y un motivo opcional. La solicitud nace `PENDIENTE` y **llega a la
+bandeja del panel** en **Préstamos → Solicitudes pendientes**; el contador del
+menú también avisa de las solicitudes por revisar. `admin`/`editor` pueden
+aprobar (eligen el periodo de inicio y se generan cuotas mensuales
+consecutivas) o rechazar (con motivo). `viewer` solo puede consultar. El
+empleado ve el estado final y la respuesta en su portal. El usuario del portal
+nunca puede enviar una solicitud para otro empleado: la ficha se resuelve desde
+la sesión.
+
+---
+
+## 5. Rutas principales
+
+### Autenticación
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| GET | `/api/auth/profiles` | Perfiles activos |
+| POST | `/api/auth/register` | Registro público (perfil `empleado`) |
+| POST | `/api/auth/login` | Iniciar sesión |
+| GET | `/api/auth/session` | Sesión actual |
+| POST | `/api/auth/logout` | Cerrar sesión |
+| POST | `/api/auth/refresh` | Renovar access token JWT |
+| GET | `/api/protected` | Ruta privada de ejemplo |
+
+### Nómina y portal
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| POST | `/api/dispatcher` | Operaciones de negocio por subsistema/clase/método (incluye `Empleados.actualizar`) |
+| GET | `/api/payroll/pdf/recibo` | Recibo PDF del empleado |
+| GET | `/api/payroll/pdf/reporte` | Reporte PDF del periodo |
+| GET | `/api/payroll/periodos` | Listar periodos de nómina |
+| POST | `/api/payroll/periodos` | Crear periodo mensual abierto (`admin`/`editor`) |
+| POST | `/api/payroll/empleados/:id/acceso` | Crear/actualizar acceso al portal (`admin`/`editor`) |
+| POST | `/api/payroll/despidos` | Registrar despido (`admin`/`editor`) |
+| GET | `/api/portal/mi-cuenta` | Datos del empleado en sesión |
+| POST | `/api/portal/prestamos/solicitudes` | Empleado solicita su propio préstamo |
+| GET | `/api/payroll/prestamos/solicitudes` | Bandeja de solicitudes pendientes (solo gestión) |
+| POST | `/api/payroll/prestamos/solicitudes/:id/resolver` | Aprobar o rechazar (`admin`/`editor`) |
+| GET | `/api/outbox` | Bandeja de correos (solo gestión) |
+
+Todas las mutaciones requieren la cabecera `X-CSRF-Token`, que el frontend
+obtiene de `GET /api` y de la respuesta de login.
+
+En la pantalla de empleados, `admin`/`editor` pueden usar **Editar** para
+corregir la ficha y asignar o cambiar el salario base; el registro anterior
+queda como compensación `INACTIVA` en el historial. En el Panel pueden crear
+el periodo mensual que falta antes de calcular la prenómina.
+
+---
+
+## 6. Seguridad
+
+- CSP con `script-src 'self'`; no hay `onclick` inline. La SPA React usa
+  manejadores declarativos (`onSubmit`, `onClick`), sin código inline en el HTML.
+- CSRF con comparación en tiempo constante en las mutaciones.
+- JWT con `algorithms: ['HS256']` y secreto obligatorio en producción.
+- Revalidación de usuario, persona y perfiles contra PostgreSQL en cada petición.
+- Bloqueo por intentos fallidos con contador atómico y reinicio tras expirar.
+- Errores 500 genéricos: el detalle queda en el log del servidor.
+- CORS restringido al mismo origen (incluida la IP de la LAN) o a `CORS_ORIGIN`.
+
+---
+
+## 7. Pruebas
+
+```bash
+npm test
+```
+
+`tests/runTests.js` ejecuta las suites:
+
+- `Security.test.js` — mapas de permisos, denegación prevalente, revocaciones.
+- `Dispatcher.test.js` — sesión, errores y operaciones reales.
+- `BusinessLayer.test.js` — capa de negocio y validaciones.
+- `PayrollCalculator.test.js` — percepciones, deducciones y neto.
+- `EmployeePortal.test.js` — acceso del empleado a su propia información.
+- `LoanRequests.test.js` — solicitud, validación, bandeja y decisión de préstamos.
+- `DatabaseIntegrity.test.js` — integridad de tablas, secuencias y migraciones.
+- `FrontendUX.test.js` — interfaz accesible sin manejadores inline.
+- `ReactFrontend.test.js` — dependencias, router, shell, panel, login, CSRF,
+  ausencia de recuperación y servir el build React sin el respaldo vanilla.
+- `SecurityRegression.test.js` — registro seguro, revalidación y viewer sin
+  mutaciones.
+
+Estado actual: **124/124 pruebas en verde**. El Bloque 6A añade búsqueda
+server-side, filtros compartibles en la URL, skeletons y contadores `aria-live`;
+el Bloque 6B añade el stepper del flujo de nómina, la paleta `Ctrl/Cmd + K` y el
+aviso de modo consulta; el Bloque 6C añade microcopies, errores junto al campo y
+`caption` accesible en las tablas; el Bloque 6D añade aprobación en masa, el 6E
+columnas/densidad/tamaño de página y orden por cabecera, y el 6F navegación
+inferior en móvil. El ciclo de préstamos añade la solicitud del empleado, la
+bandeja de aprobaciones y el seguimiento del estado en ambos frentes. El portal
+del empleado usa navegación lateral y rejilla de contenido en escritorio; la
+barra inferior queda reservada para móvil y tablet. El panel permite elegir el
+periodo desde su tarjeta principal y sincroniza esa selección con el resto de
+pantallas. La migración React añade pruebas que cubren dependencias, entry de
+Vite, router protegido, shell, panel, login con CSRF, todas las rutas de gestión,
+el cálculo y cierre de nómina, los catálogos, los reportes, el portal del
+empleado y el servidor sirviendo solo el build React.
+
+---
+
+## 8. Estructura relevante
 
 ```text
 server/
-  app.js
+  app.js                    arranque, CSP, CSRF, CORS, sesión
+  start.js                  arranque explicito (no fuerza NODE_ENV)
+  routes/                   authRoutes, pageRoutes, payrollRoutes
+  controllers/              authController
+  services/                 Session, pdfService, EmployeePortalService
+  config/                   database, session, environment
   src/
-    security/
-      Security.js
-      PermissionMethodMap.js
-      PermissionOptionMap.js
-      permissionKeys.js
-      index.js
-    repositories/
-      SecurityRepository.js
-      PayrollRepository.js
-    dispatcher/
-      Server.js
-      MethodRegistry.js
-      registerMethods.js
-    middleware/
-      authMiddleware.js
-    business/
-      PayrollCalculator.js
-      Empleados.js
-      Salarios.js
-      Bonos.js
-      HorasExtras.js
-      Prestamos.js
-      Prenomina.js
-      NominaDefinitiva.js
-      validation.js
-    errors/
-      AppError.js
+    security/               Security, perfiles, guardas, política de registro
+    repositories/           SecurityRepository, PayrollRepository
+    dispatcher/             Server, MethodRegistry, registerMethods
+    middleware/             authMiddleware, requireSession
+    business/               calculo y operaciones de nomina
+frontend/                   SPA React (Vite, Router, login, shell)
+  vite.config.mjs           proxy /api y /mi-cuenta, salida dist/
+  index.html                entry Vite (sin CDN ni JS inline)
+  src/                      App, LoginPage, AppShell, DashboardPage, session,
+                            apiCore, uiCore, styles.css, pages/, portal/
+  dist/                     build generado (ignorado por Git)
 database/
-  schema.sql
-  security.sql
-  payroll.sql
-  seed.js
-  runSql.js
+  schema.sql, security.sql, security_advanced.sql, payroll.sql
+  runSql.js, runMigrations.js, purgeDemo.js, seed.js
+  migrations/001..008
 tests/
-  Security.test.js
-  Dispatcher.test.js
-  PayrollCalculator.test.js
 ```
 
-## Instalacion y migracion
-
-Requisitos: Node.js, PostgreSQL y las variables de `.env` (ver `.env.example`).
-
-### Base de datos existente con login
-
-```bash
-npm install
-npm run db:security
-npm run db:payroll
-npm test
-npm run build
-npm start
-```
-
-`npm run db:security` es idempotente: crea lo que falta, vincula las personas con
-los usuarios existentes y agrega el catalogo/permisos demo sin borrar datos.
-No vuelve a conceder permisos que hayan sido revocados administrativamente.
-
-`npm run db:payroll` tambien es idempotente: crea las tablas de nomina, el
-catalogo de conceptos y los datos demo. No borra ni reinicia informacion
-existente. Debe ejecutarse despues de `db:security`, porque usa `person` y
-`users`.
-
-### Base de datos nueva
-
-```bash
-npm install
-npm run db:setup
-npm test
-npm run build
-npm start
-```
-
-`db:setup` ejecuta, en orden, `schema.sql`, `security.sql`, `seed.js` y
-`payroll.sql`.
-
-No ejecutes `npm run seed` sobre datos reales: el seed restablece las contrasenas
-de los usuarios demo.
-
-## Frontend React
-
-El frontend vive en `frontend/` y reutiliza los estilos y el diseno del cliente
-anterior. La carpeta `client/` queda como respaldo y ya no se sirve.
-
-```text
-frontend/
-  index.html
-  vite.config.mjs
-  public/images/
-  src/
-    main.jsx
-    App.jsx
-    api/api.js
-    components/
-      Nav.jsx
-      Panel.jsx
-      ThemeSwitcher.jsx
-    config/menu.js
-    pages/
-      LoginPage.jsx
-      HomePage.jsx
-    styles/
-```
-
-### Desarrollo
-
-```bash
-npm run dev
-```
-
-`server/dev.js` inicia Express con Vite en modo middleware. Todo se sirve en
-`http://localhost:3000`, de modo que la cookie `sid` y `/api` comparten origen.
-Los cambios de React se recargan con Vite.
-
-### Produccion
-
-```bash
-npm run build
-npm run start:prod
-```
-
-`npm run build` genera `frontend/dist`. `npm run start:prod` activa
-`NODE_ENV=production` y sirve el build; si falta, el arranque falla con un
-mensaje claro. En produccion la cookie conserva `secure`, por lo que el sitio
-debe publicarse por HTTPS.
-
-Para uso local, `npm start` sirve el build si existe y usa Vite si no. No fuerza
-las cookies `secure`, asi que el login funciona sobre `http://localhost`.
-
-### Previsualizar el build localmente
-
-```bash
-npm run preview
-```
-
-Compila y sirve `frontend/dist` con cookies no `secure`, para probar el build en
-`http://localhost:3000` sin HTTPS.
-
-### Rutas y sesion
-
-| Ruta | Comportamiento |
-|---|---|
-| `/` | Express exige sesion; React muestra el panel. Sin sesion redirige a `/login`. |
-| `/login` | Express solo la entrega sin sesion; React valida de nuevo contra `/api/auth/session`. |
-
-El frontend no guarda usuarios ni permisos en `localStorage`. La identidad sale
-de la cookie `sid` HttpOnly y de `/api/auth/session`. El login y el logout usan
-los mismos endpoints de siempre.
-
-## Login existente
-
-| Metodo | Ruta | Descripcion |
-|---|---|---|
-| GET | `/api/auth/profiles` | Perfiles activos disponibles |
-| POST | `/api/auth/register` | Crear usuario y persona |
-| POST | `/api/auth/login` | Iniciar sesion |
-| GET | `/api/auth/session` | Sesion activa |
-| POST | `/api/auth/logout` | Cerrar sesion |
-| GET | `/api/protected` | Ruta privada existente |
-
-Usuarios demo (despues de ejecutar el seed):
-
-```text
-ana@example.com    / password123   (admin + editor)
-bruno@example.com  / password123   (editor)
-carla@example.com  / password123   (viewer)
-```
-
-## Dispatcher
-
-Unico endpoint de operaciones de negocio:
-
-```http
-POST /api/dispatcher
-Content-Type: application/json
-```
-
-Solicitud:
-
-```json
-{
-  "subsystemId": 1,
-  "classId": 1,
-  "methodId": 2,
-  "params": {
-    "estado": "ACTIVO"
-  }
-}
-```
-
-Respuesta exitosa (resumida):
-
-```json
-{
-  "success": true,
-  "data": [
-    {
-      "id": 1,
-      "codigo": "DEMO-001",
-      "nombre": "Empleado Demo Uno",
-      "estado": "ACTIVO"
-    }
-  ]
-}
-```
-
-Respuesta denegada:
-
-```json
-{
-  "success": false,
-  "message": "No tienes permiso para ejecutar esta operacion.",
-  "code": "FORBIDDEN"
-}
-```
-
-Codigos usados:
-
-| Codigo | Situacion |
-|---|---|
-| 400 | Solicitud o parametros invalidos |
-| 401 | Sin sesion autenticada |
-| 403 | Sin permiso, usuario/persona/perfil inactivo u operacion inactiva |
-| 404 | Operacion inexistente o no registrada en el servidor |
-| 409 | Conflicto de negocio (por ejemplo, cierre duplicado) |
-| 500 | Error interno sin detalle al cliente |
-
-### Identificadores reales
-
-Los IDs son `SERIAL`; consultalos en tu base antes de probar:
-
-```sql
-SELECT s.id AS subsystem_id,
-       c.id AS class_id,
-       m.id AS method_id,
-       s.name AS subsystem,
-       c.name AS class,
-       m.name AS method
-FROM subsystem s
-JOIN "class" c ON c.subsystem_id = s.id
-JOIN method m ON m.class_id = c.id
-WHERE s.name = 'Nomina'
-ORDER BY c.name, m.name;
-```
-
-### Operaciones registradas
-
-| Clase.metodo | Parametros |
-|---|---|
-| `Empleados.listar` | `estado` opcional: `ACTIVO`, `INACTIVO`, `TODOS`; `limite` opcional |
-| `Empleados.consultar` | `empleadoId` requerido |
-| `Salarios.consultar` | `empleadoId` requerido |
-| `Bonos.listar` | `empleadoId` y `periodo` opcionales |
-| `HorasExtras.listar` | `empleadoId` y `periodo` opcionales |
-| `Prestamos.listar` | `empleadoId` opcional |
-| `Prenomina.calcular` | `periodo` (`YYYY-MM`), `empleadoIds` opcional |
-| `Prenomina.consultar` | `periodo` requerido |
-| `NominaDefinitiva.consultar` | `periodo` requerido |
-| `NominaDefinitiva.cerrar` | `periodo` y `confirmar: true`; exige prenomina calculada |
-
-Permisos demo:
-
-| Perfil | Acceso |
-|---|---|
-| `admin` | Todos los metodos y opciones |
-| `editor` | Consultas, empleados, salarios, bonos, horas extras, prestamos, calcular/consultar prenomina; no puede cerrar nomina definitiva |
-| `viewer` | Empleados, salarios, prenomina calculada y nomina definitiva en consulta |
-
-`NominaDefinitiva.cerrar` es un ejemplo de validacion de integridad: primero debe
-existir una prenomina calculada para el periodo y el cierre solo se permite una
-vez. `Prenomina.calcular` puede repetirse mientras el periodo este abierto.
-
-Los IDs de la solicitud de ejemplo corresponden a la base demo. Verificalos con
-la consulta SQL de la seccion anterior, porque pueden cambiar si la base ya
-tenia registros de seguridad.
-
-### Probar con curl
-
-```bash
-curl -i -c cookies.txt \
-  -H "Content-Type: application/json" \
-  -d '{"userName":"ana@example.com","password":"password123"}' \
-  http://localhost:3000/api/auth/login
-
-curl -i -b cookies.txt \
-  -H "Content-Type: application/json" \
-  -d '{"subsystemId":1,"classId":1,"methodId":2,"params":{"estado":"ACTIVO"}}' \
-  http://localhost:3000/api/dispatcher
-
-curl -i -b cookies.txt \
-  -H "Content-Type: application/json" \
-  -d '{"subsystemId":1,"classId":6,"methodId":7,"params":{"periodo":"2026-10"}}' \
-  http://localhost:3000/api/dispatcher
-```
-
-### Probar con Postman
-
-1. Crear una peticion `POST http://localhost:3000/api/auth/login` con body JSON
-   `{"userName":"ana@example.com","password":"password123"}`. Postman guarda la
-   cookie `sid` automaticamente.
-2. Crear `POST http://localhost:3000/api/dispatcher` con el body de ejemplo.
-3. Para comprobar `401`, borrar las cookies del dominio o usar otro cliente.
-4. Para comprobar `403`, iniciar sesion como `bruno@example.com` y ejecutar
-   `NominaDefinitiva.cerrar` (editor no tiene ese permiso).
-5. Para comprobar `409`, calcular `Prenomina.calcular` y cerrar dos veces el
-   mismo periodo con `ana@example.com`.
-6. Para comprobar `400`, ejecutar `Empleados.consultar` sin `empleadoId`.
-7. Para comprobar `404`, cambiar `methodId` por un ID que no este registrado en
-   el codigo (o no exista en la base).
-
-## Pruebas
-
-```bash
-npm test
-```
-
-El runner ejecuta las pruebas de seguridad y Dispatcher. Si existe
-`server/src/business/PayrollCalculator.js`, agrega automaticamente las pruebas
-de calculo de nomina. Mientras la capa business no este instalada se ejecutan
-29 pruebas y se omite la suite de calculo.
-
-Las pruebas usan `node:test` y datos controlados, sin depender de datos
-personales reales. Cubren, entre otros:
-
-- lectura de ambos mapas y deteccion de claves duplicadas/invalidas;
-- denegacion por defecto y concesion explicita;
-- denegacion prevalente con multiples perfiles;
-- usuarios, personas, perfiles y metodos inactivos;
-- combinaciones invalidas de subsistema/clase/metodo;
-- solicitudes sin sesion;
-- metodos no registrados en el servidor;
-- revocacion de permisos y mapa obsoleto;
-- dos operaciones distintas por el mismo endpoint;
-- parametros invalidos;
-- proteccion de la administracion de permisos;
-- consultas parametrizadas y errores de PostgreSQL;
-- calculo de percepciones, deducciones, redondeo y neto de prenomina;
-- rechazo de deducciones mayores a las percepciones, empleados sin salario y
-  lineas sin concepto.
-
-## Persistencia y demo de nomina
-
-> **Modo sin business:** si no existe la carpeta `server/src/business`, el
-> servidor arranca igualmente y registra las operaciones en modo `PENDIENTE`.
-> Las operaciones autorizadas responden `200` con
-> `{ "pendiente": true, "operacion": "..." }`. Esto permite probar login,
-> sesion, permisos y validaciones, pero no consulta ni modifica datos reales
-> de nomina. Al restaurar la capa business, el registro real se activa solo.
-
-Las operaciones de nomina ya no usan un almacen en memoria. El flujo es:
-
-1. `Prenomina.calcular` carga salario, compensaciones, bonos aprobados, horas
-   extra aprobadas, deducciones recurrentes y cuotas de prestamo programadas.
-2. Calcula las lineas y las guarda en `payroll_runs`, `payroll_results` y
-   `payroll_lines` dentro de una transaccion.
-3. Si se vuelve a calcular el mismo periodo abierto, se reemplaza el snapshot
-   anterior; no se duplican resultados.
-4. `NominaDefinitiva.cerrar` exige un run `CALCULADA`, aplica las cuotas de
-   prestamo incluidas, marca bonos y horas extra como `APLICADO`, genera un
-   `payroll_payments` por empleado y deja el periodo en `CERRADO`.
-5. Un periodo cerrado no se puede recalcular ni cerrar dos veces (HTTP 409).
-
-Datos demo de la migracion:
-
-- Empleados `DEMO-001` a `DEMO-004`; `DEMO-003` esta inactivo para probar
-  rechazos.
-- Periodos mensuales de `2026-09` a `2027-01`; inicialmente solo `2026-09` esta
-  cerrado.
-- `2026-10` incluye un bono para `DEMO-001`, horas extra para `DEMO-002` y
-  `DEMO-004`, una deduccion recurrente y una cuota de prestamo para `DEMO-002`.
-- El prestamo de `DEMO-002` tiene saldo inicial de 2400 y cuatro cuotas de 600.
-
-Los conceptos `ISR` e `IMSS` existen en el catalogo, pero el calculo automatico
-de impuestos y aportaciones no se implementa porque depende de reglas fiscales
-concretas. Se pueden agregar como deducciones recurrentes o extender el
-calculador sin cambiar el modelo de datos.
-
-La migracion `payroll.sql` es idempotente y no elimina datos. Si se ejecuta
-varias veces, conserva los calculos y cierres existentes y solo agrega lo que
-falte.
-
-## Archivos creados
-
-```text
-server/src/errors/AppError.js
-server/src/security/Security.js
-server/src/security/PermissionMethodMap.js
-server/src/security/PermissionOptionMap.js
-server/src/security/permissionKeys.js
-server/src/security/index.js
-server/src/repositories/SecurityRepository.js
-server/src/repositories/PayrollRepository.js
-server/src/dispatcher/Server.js
-server/src/dispatcher/MethodRegistry.js
-server/src/dispatcher/registerMethods.js
-server/src/middleware/authMiddleware.js
-server/src/business/PayrollCalculator.js
-server/src/business/Empleados.js
-server/src/business/Salarios.js
-server/src/business/Bonos.js
-server/src/business/HorasExtras.js
-server/src/business/Prestamos.js
-server/src/business/Prenomina.js
-server/src/business/NominaDefinitiva.js
-server/src/business/validation.js
-database/security.sql
-database/payroll.sql
-database/runSql.js
-tests/Security.test.js
-tests/Dispatcher.test.js
-tests/PayrollCalculator.test.js
-server/frontend.js
-server/dev.js
-server/start.js
-server/preview.js
-nodemon.json
-frontend/index.html
-frontend/vite.config.mjs
-frontend/src/main.jsx
-frontend/src/App.jsx
-frontend/src/api/api.js
-frontend/src/config/menu.js
-frontend/src/components/Nav.jsx
-frontend/src/components/Panel.jsx
-frontend/src/components/ThemeSwitcher.jsx
-frontend/src/pages/LoginPage.jsx
-frontend/src/pages/HomePage.jsx
-frontend/src/styles/
-```
-
-## Archivos modificados
-
-```text
-server/app.js
-server/routes/pageRoutes.js
-server/models/userModel.js
-server/services/Session.js
-server/config/session.js
-server/middleware/requireSession.js
-server/middleware/errorHandler.js
-database/schema.sql
-database/seed.js
-package.json
-package-lock.json
-.gitignore
-README.md
-```
-
-## Notas de seguridad
-
-- Consultas SQL parametrizadas; no se interpola entrada del cliente.
-- No se usa `eval`, `Function` ni invocacion por nombre en el codigo de negocio
-  ni en la autorizacion. El unico `import()` dinamico esta en el arranque de
-  Vite para desarrollo y no participa en `Security`.
-- Solo se ejecutan funciones registradas en `MethodRegistry`.
-- La identidad sale de `req.session`; los perfiles y permisos salen de PostgreSQL.
-- No se almacenan permisos en la sesion ni en el cliente.
-- La sesion conserva `httpOnly`, `sameSite`, `secure` en produccion y `rolling`.
-- En produccion `SESSION_SECRET` es obligatorio.
-- Las contrasenas siguen protegidas con bcrypt.
-- Los errores 500 devuelven un mensaje generico y el detalle queda en el servidor.
-- No existen rutas HTTP para administrar permisos.
+---
+
+## 9. Trabajo pendiente
+
+Todos los bloques del plan original y del plan de UX están completos:
+
+- ~~**BD:** idempotencia de la migración 002, secuencia de `method`, columnas
+  legacy, periodos `SEMANAL` y el aporte `APORTE_PATRONAL_SSO`.~~ Resuelto en la
+  migración `006_integridad_datos.sql`.
+- ~~**UX móvil:** foco visible, objetivos táctiles de 44 px, fallos de logout y
+  refresh visibles en pantalla.~~ Resuelto en el Bloque 4.
+- ~~**Calidad:** tests de integración contra PostgreSQL, ARIA y paginación.~~
+  Resuelto en el Bloque 5.
+- ~~**Bloque 6A:** búsqueda server-side, filtros compartibles en `#/empleados?...`,
+  skeletons y contadores accesibles.~~ Resuelto.
+- ~~**Bloque 6B:** stepper `Periodo → Salarios → Prenómina → Aprobación → Cierre`,
+  paleta `Ctrl/Cmd + K` y modo consulta visible.~~ Resuelto.
+- ~~**Bloque 6C:** microcopies humanas, errores con `aria-invalid`/`aria-describedby`
+  y `caption` en tablas.~~ Resuelto.
+
+- ~~**Bloque 6D:** aprobación en masa de bonos, horas extra y tiempo con casillas
+  y barra flotante accesible.~~ Resuelto.
+- ~~**Bloque 6E:** columnas, densidad y tamaño de página guardados en el
+  navegador; orden por cabecera validado en servidor.~~ Resuelto.
+- ~~**Bloque 6F:** navegación inferior fija en móvil con acceso al menú.~~
+  Resuelto.
+
+No queda trabajo pendiente de la lista original. La migración React continúa
+por fases: la fase 1 ya cubre login, shell, navegación y panel; las siguientes
+trasladarán empleados, prenómina, nómina, bonos, horas extra, tiempo, préstamos,
+reportes y correo. Los cambios están sin commitear a petición del usuario.

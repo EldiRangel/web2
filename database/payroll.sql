@@ -81,7 +81,7 @@ CREATE TABLE IF NOT EXISTS pay_periods (
         CHECK (
             (period_type = 'MENSUAL' AND code ~ '^[0-9]{4}-(0[1-9]|1[0-2])$')
             OR (period_type = 'QUINCENAL' AND code ~ '^[0-9]{4}-(0[1-9]|1[0-2])-Q[1-2]$')
-            OR (period_type = 'SEMANAL' AND code ~ '^[0-9]{4}-W(0[1-9]|[1-4][0-9]|5[0-3])$')
+            OR (period_type = 'SEMANAL' AND code ~ '^[0-9]{4}-(0[1-9]|1[0-2])-W(0[1-9]|[1-4][0-9]|5[0-3])$')
         ),
     CONSTRAINT pay_periods_dates_check
         CHECK (end_date >= start_date),

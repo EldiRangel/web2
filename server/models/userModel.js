@@ -5,7 +5,7 @@ const userModel = {
         const result = await pool.query(
             `SELECT id, person_id, name, email, password, active, created_at
              FROM users
-             WHERE email = $1`,
+             WHERE LOWER(email) = LOWER($1)`,
             [email]
         );
         return result.rows[0] || null;
@@ -136,52 +136,6 @@ const userModel = {
             `UPDATE refresh_tokens SET revoked = TRUE WHERE user_id = $1 AND revoked = FALSE`,
             [userId]
         );
-    },
-
-    // ------------------------------------------------------------------
-    // Recuperacion de contrasena
-    // ------------------------------------------------------------------
-    async savePasswordRecovery(userId, token, expiresAt) {
-        await pool.query(
-            `INSERT INTO password_recovery (user_id, token, expires_at) VALUES ($1, $2, $3)`,
-            [userId, token, expiresAt]
-        );
-    },
-
-    async verifyPasswordRecovery(token) {
-        const result = await pool.query(
-            `SELECT id, user_id, expires_at, used FROM password_recovery WHERE token = $1`,
-            [token]
-        );
-        return result.rows[0] || null;
-    },
-
-    async resetPasswordWithToken(token, passwordHash) {
-        const result = await pool.query(
-            `SELECT id, user_id, expires_at, used FROM password_recovery WHERE token = $1`,
-            [token]
-        );
-        const row = result.rows[0];
-        if (!row || row.used) return null;
-        if (new Date(row.expires_at) < new Date()) return null;
-
-        await pool.query('BEGIN');
-        try {
-            await pool.query(
-                `UPDATE users SET password = $1 WHERE id = $2`,
-                [passwordHash, row.user_id]
-            );
-            await pool.query(
-                `UPDATE password_recovery SET used = TRUE WHERE id = $1`,
-                [row.id]
-            );
-            await pool.query('COMMIT');
-        } catch (err) {
-            await pool.query('ROLLBACK');
-            throw err;
-        }
-
-        return row.user_id;
     },
 
     // ------------------------------------------------------------------

@@ -2,6 +2,11 @@ PRUEBAS DE SECURITY EN POSTMAN (NAVEGADOR)
 Proyecto: Express Session
 Base URL: http://localhost:3000
 
+NOTA ACTUALIZADA: ya no existen cuentas demo (ana, bruno, carla, empleado).
+La cuenta creada es jubert@gmail.com con perfil admin. Las secciones que
+mencionan correos @example.com son historicas: no las ejecutes tal cual,
+sustituye las credenciales por las de la cuenta real.
+
 ======================================================================
 0. ANTES DE EMPEZAR
 ======================================================================
@@ -80,23 +85,16 @@ Base URL: http://localhost:3000
    ejecutaran la logica real.
 
 ======================================================================
-1. USUARIOS Y DATOS DEMO
+1. USUARIO DISPONIBLE
 ======================================================================
 
-Ana:
-  Email:    ana@example.com
-  Password: password123
-  Perfiles: admin + editor
+Cuenta real creada:
+  Email:    jubert@gmail.com
+  Password: <la definida al crear la cuenta>
+  Perfil:   admin
 
-Bruno:
-  Email:    bruno@example.com
-  Password: password123
-  Perfil:   editor
-
-Carla:
-  Email:    carla@example.com
-  Password: password123
-  Perfil:   viewer
+Los demas perfiles (editor, viewer, empleado) deben crearse con el
+administrador o mediante el registro publico, que solo otorga "empleado".
 
 IDs actuales de las operaciones:
 

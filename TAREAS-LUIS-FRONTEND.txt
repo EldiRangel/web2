@@ -2,6 +2,9 @@
   TAREAS DE FRONTEND - COMPAÑERO LUIS
   Proyecto: Sistema de Nómina (Express Session)
   Ruta: C:\Users\Eldi\Desktop\Web2\Express Session
+
+  NOTA: documento historico. Las cuentas demo fueron eliminadas y el frontend
+  ya no esta en server/public/. Consulta README.md para el estado actual.
 ================================================================================
 
 ESTADO ACTUAL (ya completado por el equipo):
@@ -9,13 +12,15 @@ ESTADO ACTUAL (ya completado por el equipo):
 - El servidor ya está corriendo en http://localhost:3000
 - El login funciona: GET / redirige a /login sin sesión; tras autenticarse,
   se carga el dashboard en /.
-- Usuario demo: ana@example.com / password123 (admin + editor)
+- Cuenta administradora real: jubert@gmail.com (contraseña no documentada aquí).
+  Ya no existen cuentas demo.
 - Endpoint único de negocio: POST /api/dispatcher
   { subsystemId: 1, classId, methodId, params }
 - Sesión real: { UserID, Name, Profile: [{id, name}, ...] }
-- Frontend vanilla HTML/CSS/JS en server/public/
-  - login.html + js/login.js  (solo login)
-  - index.html + js/app.js    (solo panel, sin lógica de login)
+- Frontend React en frontend/ (Vite + React Router), servido desde frontend/dist
+  - /login (público)
+  - panel y /mi-cuenta (protegidos)
+  - Ya no hay frontend vanilla ni carpeta client/
 - IDs de operaciones ya verificados en PostgreSQL (subsistema 'Nomina'):
   * Empleados: listar 1/2, consultar 1/3
   * Salarios: consultar 2/10
@@ -105,7 +110,7 @@ ESTADO ACTUAL (ya completado por el equipo):
 6. PRUEBAS EN NAVEGADOR
 -----------------------
 - / → /login sin sesión
-- login con ana@example.com / password123 → dashboard
+- login con la cuenta administradora real → dashboard
 - Navegación entre páginas del menú sin recargar la página completa
 - Calcular prenómina y ver totales correctos
 - Crear bono/hora extra, aprobarlo, recalcular prenómina y verlo reflejado

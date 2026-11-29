@@ -1,9 +1,8 @@
 ﻿const Session = require('../services/Session');
 const jwt = require('jsonwebtoken');
-const MailOutboxService = require('../src/services/MailOutboxService');
-const mailService = new MailOutboxService();
 
-const JWT_SECRET = process.env.JWT_SECRET || 'dev-jwt-secret-change-me';
+const { getJwtSecret, cookiePolicy } = require('../config/environment');
+const { requestsPrivilegedProfile } = require('../src/security/RegistrationPolicy');
 const ACCESS_TTL  = process.env.JWT_ACCESS_TTL  || '15m';
 const REFRESH_TTL = process.env.JWT_REFRESH_TTL || '7d';
 
@@ -30,9 +29,18 @@ const authController = {
     // ------------------------------------------------------------------
     async register(req, res) {
         try {
+            // El perfil siempre lo decide el servidor: el cuerpo no puede
+            // solicitar admin/editor/viewer durante el registro publico.
             const { name, email, password, profiles, autoLogin } = req.body || {};
 
-            const result = await Session.Register({ name, email, password, profiles });
+            if (requestsPrivilegedProfile(profiles)) {
+                return res.status(403).json({
+                    success: false,
+                    message: 'No puedes registrarte con un perfil de gestion. Solicitalo a un administrador.'
+                });
+            }
+
+            const result = await Session.Register({ name, email, password });
 
             if (!result.success) {
                 return res.status(400).json({
@@ -141,7 +149,7 @@ const authController = {
                     name: auth.user.Name,
                     profiles: auth.user.Profile.map(p => p.name)
                 },
-                JWT_SECRET,
+                getJwtSecret(),
                 { algorithm: 'HS256', expiresIn: ACCESS_TTL }
             );
 
@@ -151,18 +159,16 @@ const authController = {
                     sub: String(auth.user.UserID),
                     type: 'refresh'
                 },
-                JWT_SECRET,
+                getJwtSecret(),
                 { algorithm: 'HS256', expiresIn: REFRESH_TTL }
             );
 
             await Session.SaveRefreshToken(pool, auth.user.UserID, refreshToken, REFRESH_TTL);
 
             // Cookie HttpOnly para refresh token
-            const isProduction = process.env.NODE_ENV === 'production';
             const cookieOpts = {
                 httpOnly: true,
-                secure: isProduction,
-                sameSite: isProduction ? 'none' : 'lax',
+                ...cookiePolicy(),
                 path: '/',
                 maxAge: 7 * 24 * 60 * 60 * 1000 // 7 dias
             };
@@ -203,7 +209,7 @@ const authController = {
             // Verificar firma y expiracion del JWT
             let payload;
             try {
-                payload = jwt.verify(refreshToken, JWT_SECRET);
+                payload = jwt.verify(refreshToken, getJwtSecret(), { algorithms: ['HS256'] });
             } catch (err) {
                 return res.status(401).json({
                     success: false,
@@ -254,17 +260,15 @@ const authController = {
                     sub: String(user.id),
                     type: 'refresh'
                 },
-                JWT_SECRET,
+                getJwtSecret(),
                 { algorithm: 'HS256', expiresIn: REFRESH_TTL }
             );
 
             await Session.SaveRefreshToken(pool, user.id, newRefreshToken, REFRESH_TTL);
 
-            const isProduction = process.env.NODE_ENV === 'production';
             const cookieOpts = {
                 httpOnly: true,
-                secure: isProduction,
-                sameSite: isProduction ? 'none' : 'lax',
+                ...cookiePolicy(),
                 path: '/',
                 maxAge: 7 * 24 * 60 * 60 * 1000
             };
@@ -277,7 +281,7 @@ const authController = {
                     name: user.name,
                     profiles: profiles.map(p => p.name)
                 },
-                JWT_SECRET,
+                getJwtSecret(),
                 { algorithm: 'HS256', expiresIn: ACCESS_TTL }
             );
 
@@ -344,140 +348,6 @@ const authController = {
             return res.status(500).json({
                 success: false,
                 message: 'Error al cerrar sesion'
-            });
-        }
-    },
-
-    // ------------------------------------------------------------------
-    // Recuperacion de contrasena: solicitar codigo
-    // ------------------------------------------------------------------
-    async recoverPassword(req, res) {
-        const pool = require('../config/database');
-
-        try {
-            const { email } = req.body || {};
-            if (!email) {
-                return res.status(400).json({
-                    success: false,
-                    message: 'El correo electronico es obligatorio.'
-                });
-            }
-
-            const user = await Session.FindUserByEmail(email);
-            if (!user) {
-                // No revelar si el email existe o no
-                return res.json({
-                    success: true,
-                    message: 'Si el correo existe, se ha enviado un codigo de recuperacion.'
-                });
-            }
-
-            // Generar token de recuperacion (valido 1 hora)
-            const recoveryToken = require('crypto').randomBytes(32).toString('hex');
-            const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
-
-            // Guardar token en BD para verificacion posterior
-            await Session.SavePasswordRecovery(pool, user.id, recoveryToken, expiresAt);
-
-            // Encolar correo en el outbox
-            const userName = user.name || email.split('@')[0];
-            await mailService.crearRecuperacionClave({
-                toEmail: email,
-                toName: userName,
-                token: recoveryToken,
-                expiresAt: expiresAt.toISOString()
-            });
-
-            // En desarrollo, devolver el token para pruebas sin SMTP
-            const isProduction = process.env.NODE_ENV === 'production';
-            const isDev = !isProduction;
-
-            return res.json({
-                success: true,
-                message: 'Si el correo existe, se ha enviado un codigo de recuperacion.',
-                ...(isDev ? { recoveryToken, expiresAt } : {})
-            });
-        } catch (err) {
-            console.error('[authController.recoverPassword]', err);
-            return res.status(500).json({
-                success: false,
-                message: 'Error interno del servidor.'
-            });
-        }
-    },
-
-    // ------------------------------------------------------------------
-    // Recuperacion: verificar codigo de recuperacion
-    // ------------------------------------------------------------------
-    async verifyRecovery(req, res) {
-        const pool = require('../config/database');
-
-        try {
-            const { token } = req.body || {};
-            if (!token) {
-                return res.status(400).json({
-                    success: false,
-                    message: 'El token de recuperacion es obligatorio.'
-                });
-            }
-
-            const valid = await Session.VerifyPasswordRecovery(pool, token);
-            if (!valid) {
-                return res.status(400).json({
-                    success: false,
-                    message: 'Token invalido o expirado.'
-                });
-            }
-
-            return res.json({ success: true, message: 'Token valido.' });
-        } catch (err) {
-            console.error('[authController.verifyRecovery]', err);
-            return res.status(500).json({
-                success: false,
-                message: 'Error interno del servidor.'
-            });
-        }
-    },
-
-    // ------------------------------------------------------------------
-    // Recuperacion: establecer nueva contrasena
-    // ------------------------------------------------------------------
-    async resetPassword(req, res) {
-        const pool = require('../config/database');
-
-        try {
-            const { token, password } = req.body || {};
-            if (!token || !password) {
-                return res.status(400).json({
-                    success: false,
-                    message: 'Token y nueva contrasena son obligatorios.'
-                });
-            }
-
-            if (password.length < 6) {
-                return res.status(400).json({
-                    success: false,
-                    message: 'La contrasena debe tener al menos 6 caracteres.'
-                });
-            }
-
-            const result = await Session.ResetPasswordWithToken(pool, token, password);
-            if (!result.success) {
-                return res.status(400).json(result);
-            }
-
-            // Revocar todos los refresh tokens del usuario (forzar nuevo login)
-            await Session.RevokeAllRefreshTokens(pool, result.userId);
-
-            return res.json({
-                success: true,
-                message: 'Contrasena restablecida correctamente. Inicia sesion de nuevo.'
-            });
-        } catch (err) {
-            console.error('[authController.resetPassword]', err);
-            return res.status(500).json({
-                success: false,
-                message: 'Error interno del servidor.'
             });
         }
     },

@@ -183,7 +183,30 @@ app.post('/test/login', (req, res, next) => {
     });
 });
 
-app.use('/api', createDispatcherRouter({ security }));
+// El middleware real revalida contra PostgreSQL. Esta suite es unitaria y no
+// debe depender de ninguna cuenta en la base, por eso se inyecta uno que solo
+// lee la sesion de Express.
+function testAuthMiddleware(req, res, next) {
+    const user = req.session && req.session.user;
+    const userId = Number(user && user.UserID);
+
+    if (!Number.isSafeInteger(userId) || userId <= 0) {
+        return res.status(401).json({
+            success: false,
+            message: 'No hay una sesion activa. Inicia sesion primero.'
+        });
+    }
+
+    req.sessionUser = user;
+    req.securityContext = Object.freeze({
+        userId,
+        name: user.Name,
+        sessionId: req.sessionID || null
+    });
+    return next();
+}
+
+app.use('/api', createDispatcherRouter({ security, authMiddleware: testAuthMiddleware }));
 
 app.use((req, res) => {
     res.status(404).json({ success: false, message: 'Ruta no encontrada' });

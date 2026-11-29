@@ -5,13 +5,38 @@ const {
     AppError,
     DatabaseError,
     NotFoundError,
-    ConflictError
+    ConflictError,
+    ValidationError
 } = require('../errors/AppError');
 
 function toNumber(value) {
     if (value === null || value === undefined) return null;
     const number = Number(value);
     return Number.isFinite(number) ? number : null;
+}
+
+function normalizeSearch(value) {
+    const text = String(value || '').trim().slice(0, 100);
+    if (!text) return null;
+    // Escapar comodines para que la busqueda sea literal.
+    return text.replace(/[\\%_]/g, char => `\\${char}`);
+}
+
+// Solo estas columnas pueden usarse en ORDER BY: nunca se interpola texto del
+// cliente directamente en la consulta.
+const EMPLOYEE_SORT_COLUMNS = {
+    nombre: 'p.name',
+    codigo: 'e.employee_code',
+    puesto: 'e.position',
+    departamento: 'e.department',
+    fechaIngreso: 'e.hire_date',
+    estado: 'e.status'
+};
+
+function employeeOrderClause(orden, direccion) {
+    const column = EMPLOYEE_SORT_COLUMNS[orden] || EMPLOYEE_SORT_COLUMNS.codigo;
+    const direction = String(direccion || '').toUpperCase() === 'DESC' ? 'DESC' : 'ASC';
+    return `ORDER BY ${column} ${direction}, e.id ASC`;
 }
 
 function round2(value) {
@@ -25,6 +50,48 @@ function sum(values) {
 function toIso(value) {
     if (!value) return null;
     return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+}
+
+const LOAN_REQUEST_SELECT = `
+    SELECT l.id,
+           l.employee_id,
+           e.employee_code,
+           p.name AS employee_name,
+           l.principal,
+           l.balance,
+           l.installment_amount,
+           l.requested_installments,
+           l.request_note,
+           l.decision_note,
+           l.status,
+           l.start_period_id,
+           spp.code AS start_period_code,
+           TO_CHAR(l.created_at, 'YYYY-MM-DD') AS created_on
+      FROM employee_loans l
+      INNER JOIN employees e ON e.id = l.employee_id
+      INNER JOIN person p ON p.id = e.person_id
+      LEFT JOIN pay_periods spp ON spp.id = l.start_period_id`;
+
+function mapLoanRequest(row) {
+    if (!row) return null;
+    return {
+        id: row.id,
+        employeeId: row.employee_id,
+        employeeCode: row.employee_code,
+        employeeName: row.employee_name,
+        principal: toNumber(row.principal),
+        balance: toNumber(row.balance),
+        installmentAmount: toNumber(row.installment_amount),
+        requestedInstallments: row.requested_installments === null
+            ? null
+            : Number(row.requested_installments),
+        requestNote: row.request_note,
+        decisionNote: row.decision_note,
+        status: row.status,
+        startPeriodId: row.start_period_id,
+        startPeriodCode: row.start_period_code,
+        createdOn: row.created_on
+    };
 }
 
 /**
@@ -105,13 +172,161 @@ class PayrollRepository {
         };
     }
 
-    async getEmployees({ employeeIds = null, status = null, limit = 200 } = {}) {
+    async listPeriods() {
+        const result = await this._query(
+            `SELECT id,
+                    code,
+                    period_type,
+                    TO_CHAR(start_date, 'YYYY-MM-DD')   AS start_date,
+                    TO_CHAR(end_date, 'YYYY-MM-DD')     AS end_date,
+                    TO_CHAR(payment_date, 'YYYY-MM-DD') AS payment_date,
+                    status
+             FROM pay_periods
+             ORDER BY code`
+        );
+
+        return result.rows.map(row => ({
+            id: row.id,
+            code: row.code,
+            periodType: row.period_type,
+            startDate: row.start_date,
+            endDate: row.end_date,
+            paymentDate: row.payment_date,
+            status: row.status
+        }));
+    }
+
+    /**
+     * Alta de periodos mensuales. El codigo queda sincronizado con las fechas
+     * para que el calculo de prenomina encuentre siempre el rango correcto.
+     */
+    async createPeriod({ periodo, fechaInicio, fechaFin, fechaPago = null }) {
+        const code = typeof periodo === 'string' ? periodo.trim() : '';
+        if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(code)) {
+            throw new ValidationError('El periodo debe tener formato YYYY-MM.');
+        }
+
+        const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+        if (!datePattern.test(fechaInicio || '') || !datePattern.test(fechaFin || '')) {
+            throw new ValidationError('Las fechas de inicio y fin son obligatorias (YYYY-MM-DD).');
+        }
+        if (fechaPago && !datePattern.test(fechaPago)) {
+            throw new ValidationError('La fecha de pago no es valida.');
+        }
+
+        const year = Number(code.slice(0, 4));
+        const month = Number(code.slice(5, 7));
+        const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+        const expectedStart = `${code}-01`;
+        const expectedEnd = `${code}-${String(daysInMonth).padStart(2, '0')}`;
+
+        if (fechaInicio !== expectedStart || fechaFin !== expectedEnd) {
+            throw new ValidationError(
+                `El periodo ${code} debe ir del ${expectedStart} al ${expectedEnd}.`
+            );
+        }
+
+        try {
+            const result = await this.db.query(
+                `INSERT INTO pay_periods
+                     (code, period_type, start_date, end_date, payment_date, status)
+                 VALUES ($1, 'MENSUAL', $2::date, $3::date, $4::date, 'ABIERTO')
+                 RETURNING id, code, period_type,
+                           TO_CHAR(start_date, 'YYYY-MM-DD') AS start_date,
+                           TO_CHAR(end_date, 'YYYY-MM-DD') AS end_date,
+                           TO_CHAR(payment_date, 'YYYY-MM-DD') AS payment_date,
+                           status`,
+                [code, fechaInicio, fechaFin, fechaPago || null]
+            );
+
+            const row = result.rows[0];
+            return {
+                id: row.id,
+                code: row.code,
+                periodType: row.period_type,
+                startDate: row.start_date,
+                endDate: row.end_date,
+                paymentDate: row.payment_date,
+                status: row.status
+            };
+        } catch (error) {
+            if (error && error.code === '23505') {
+                throw new ConflictError(`Ya existe el periodo ${code}.`);
+            }
+            throw error;
+        }
+    }
+
+    async getEmployees({ employeeIds = null, status = null, limit = 200, busqueda = null } = {}) {
+        const page = await this.getEmployeesPage({
+            employeeIds,
+            status,
+            limit,
+            offset: 0,
+            busqueda
+        });
+        return page.rows;
+    }
+
+    async countEmployees({ employeeIds = null, status = null, busqueda = null } = {}) {
+        const conditions = [];
+        const params = [];
+        const search = normalizeSearch(busqueda);
+
+        if (Array.isArray(employeeIds) && employeeIds.length > 0) {
+            params.push(employeeIds);
+            conditions.push(`e.id = ANY($${params.length}::int[])`);
+        } else if (Array.isArray(employeeIds)) {
+            return 0;
+        }
+
+        if (status) {
+            params.push(status);
+            conditions.push(`e.status = $${params.length}`);
+        }
+
+        if (search) {
+            params.push(`%${search}%`);
+            conditions.push(`(
+                p.name ILIKE $${params.length}
+                OR e.employee_code ILIKE $${params.length}
+                OR p.email ILIKE $${params.length}
+                OR e.position ILIKE $${params.length}
+                OR e.department ILIKE $${params.length}
+            )`);
+        }
+
+        const where = conditions.length > 0
+            ? `WHERE ${conditions.join(' AND ')}`
+            : '';
+
+        const result = await this._query(
+            `SELECT COUNT(*)::int AS total
+               FROM employees e
+              INNER JOIN person p ON p.id = e.person_id
+              ${where}`,
+            params
+        );
+
+        return result.rows[0] ? Number(result.rows[0].total) : 0;
+    }
+
+    async getEmployeesPage({
+        employeeIds = null,
+        status = null,
+        limit = 200,
+        offset = 0,
+        busqueda = null,
+        orden = '',
+        direccion = 'ASC'
+    } = {}) {
         if (Array.isArray(employeeIds) && employeeIds.length === 0) {
-            return [];
+            return { rows: [], total: 0 };
         }
 
         const conditions = [];
         const params = [];
+        const search = normalizeSearch(busqueda);
 
         if (Array.isArray(employeeIds)) {
             params.push(employeeIds);
@@ -123,8 +338,20 @@ class PayrollRepository {
             conditions.push(`e.status = $${params.length}`);
         }
 
+        if (search) {
+            params.push(`%${search}%`);
+            conditions.push(`(
+                p.name ILIKE $${params.length}
+                OR e.employee_code ILIKE $${params.length}
+                OR p.email ILIKE $${params.length}
+                OR e.position ILIKE $${params.length}
+                OR e.department ILIKE $${params.length}
+            )`);
+        }
+
         const safeLimit = Math.max(1, Math.min(Number(limit) || 200, 500));
-        params.push(safeLimit);
+        const safeOffset = Math.max(0, Math.floor(Number(offset) || 0));
+        params.push(safeLimit, safeOffset);
 
         const where = conditions.length > 0
             ? `WHERE ${conditions.join(' AND ')}`
@@ -146,12 +373,12 @@ class PayrollRepository {
              FROM employees e
              INNER JOIN person p ON p.id = e.person_id
              ${where}
-             ORDER BY e.employee_code
-             LIMIT $${params.length}`,
+             ${employeeOrderClause(orden, direccion)}
+             LIMIT $${params.length - 1} OFFSET $${params.length}`,
             params
         );
 
-        return result.rows.map(row => ({
+        const rows = result.rows.map(row => ({
             id: row.id,
             employeeCode: row.employee_code,
             position: row.position,
@@ -165,6 +392,249 @@ class PayrollRepository {
             name: row.name,
             email: row.email
         }));
+
+        return {
+            rows,
+            total: await this.countEmployees({ employeeIds, status, busqueda })
+        };
+    }
+
+    async createEmployee({
+        codigo,
+        nombre,
+        correo = null,
+        puesto = null,
+        departamento = null,
+        fechaIngreso,
+        paymentType = 'FIJO',
+        payFrequency = 'MENSUAL',
+        hourlyRate = null,
+        monthlyHours = 160,
+        salarioBase = null,
+        createdBy = null
+    }) {
+        return this._withTransaction(async client => {
+            let personResult;
+            try {
+                personResult = await client.query(
+                    `INSERT INTO person (name, email, active)
+                     VALUES ($1, $2, TRUE)
+                     RETURNING id, name, email`,
+                    [nombre, correo]
+                );
+            } catch (error) {
+                if (error && error.code === '23505') {
+                    throw new ConflictError('Ya existe una persona registrada con este correo.');
+                }
+                throw error;
+            }
+
+            const person = personResult.rows[0];
+            let employeeResult;
+
+            try {
+                employeeResult = await client.query(
+                    `INSERT INTO employees
+                         (person_id, employee_code, position, department, hire_date,
+                          status, payment_type, pay_frequency, hourly_rate, monthly_hours)
+                     VALUES ($1, $2, $3, $4, $5::date, 'ACTIVO', $6, $7, $8, $9)
+                     RETURNING id, employee_code, position, department,
+                               TO_CHAR(hire_date, 'YYYY-MM-DD') AS hire_date,
+                               status, payment_type, pay_frequency, hourly_rate, monthly_hours`,
+                    [
+                        person.id,
+                        codigo,
+                        puesto,
+                        departamento,
+                        fechaIngreso,
+                        paymentType,
+                        payFrequency,
+                        paymentType === 'POR_HORA' ? hourlyRate : null,
+                        monthlyHours
+                    ]
+                );
+            } catch (error) {
+                if (error && error.code === '23505') {
+                    throw new ConflictError('Ya existe un empleado registrado con este codigo.');
+                }
+                throw error;
+            }
+
+            const employee = employeeResult.rows[0];
+
+            if (paymentType === 'FIJO' && salarioBase !== null && salarioBase > 0) {
+                const concept = await client.query(
+                    `SELECT id FROM payroll_concepts WHERE code = 'SALARIO_BASE' AND active = TRUE LIMIT 1`
+                );
+
+                if (concept.rows[0]) {
+                    await client.query(
+                        `INSERT INTO employee_compensations
+                             (employee_id, concept_id, amount, effective_from, status, created_by)
+                         VALUES ($1, $2, $3, $4::date, 'ACTIVA', $5)`,
+                        [employee.id, concept.rows[0].id, salarioBase, fechaIngreso, createdBy]
+                    );
+                }
+            }
+
+            return {
+                id: employee.id,
+                employeeCode: employee.employee_code,
+                name: person.name,
+                email: person.email,
+                position: employee.position,
+                department: employee.department,
+                hireDate: employee.hire_date,
+                status: employee.status,
+                paymentType: employee.payment_type,
+                payFrequency: employee.pay_frequency,
+                hourlyRate: toNumber(employee.hourly_rate),
+                monthlyHours: toNumber(employee.monthly_hours),
+                salarioBase: salarioBase !== null && salarioBase > 0 ? round2(salarioBase) : null
+            };
+        });
+    }
+
+    /**
+     * Actualiza la ficha del empleado y, cuando se indica un salario base,
+     * cierra la compensacion vigente y abre una nueva dentro de la misma
+     * transaccion. El historial se conserva como registros INACTIVA.
+     */
+    async updateEmployee({
+        empleadoId,
+        codigo,
+        nombre,
+        correo = null,
+        puesto = null,
+        departamento = null,
+        fechaIngreso,
+        paymentType = 'FIJO',
+        payFrequency = 'MENSUAL',
+        hourlyRate = null,
+        monthlyHours = 160,
+        salarioBase = null,
+        salarioDesde = null,
+        actualizadoPor = null
+    }) {
+        const id = Number(empleadoId);
+        if (!Number.isSafeInteger(id) || id <= 0) {
+            throw new ValidationError('El identificador del empleado no es valido.');
+        }
+
+        return this._withTransaction(async client => {
+            const current = (await client.query(
+                'SELECT id, person_id FROM employees WHERE id = $1', [id]
+            )).rows[0];
+            if (!current) {
+                throw new NotFoundError('Empleado no encontrado.');
+            }
+
+            try {
+                await client.query(
+                    `UPDATE person SET name = $1, email = $2, active = TRUE WHERE id = $3`,
+                    [nombre, correo, current.person_id]
+                );
+            } catch (error) {
+                if (error && error.code === '23505') {
+                    throw new ConflictError('Ya existe una persona registrada con este correo.');
+                }
+                throw error;
+            }
+
+            let employeeResult;
+            try {
+                employeeResult = await client.query(
+                    `UPDATE employees
+                        SET employee_code = $1, position = $2, department = $3,
+                            hire_date = $4::date, payment_type = $5,
+                            pay_frequency = $6, hourly_rate = $7, monthly_hours = $8
+                      WHERE id = $9
+                      RETURNING id, employee_code, position, department,
+                                TO_CHAR(hire_date, 'YYYY-MM-DD') AS hire_date,
+                                status, payment_type, pay_frequency, hourly_rate, monthly_hours`,
+                    [
+                        codigo,
+                        puesto,
+                        departamento,
+                        fechaIngreso,
+                        paymentType,
+                        payFrequency,
+                        paymentType === 'POR_HORA' ? hourlyRate : null,
+                        monthlyHours,
+                        id
+                    ]
+                );
+            } catch (error) {
+                if (error && error.code === '23505') {
+                    throw new ConflictError('Ya existe un empleado registrado con este codigo.');
+                }
+                throw error;
+            }
+
+            const employee = employeeResult.rows[0];
+            let finalSalary = null;
+
+            if (paymentType === 'FIJO' && salarioBase !== null && salarioBase > 0) {
+                const concept = await client.query(
+                    `SELECT id FROM payroll_concepts WHERE code = 'SALARIO_BASE' AND active = TRUE LIMIT 1`
+                );
+                if (!concept.rows[0]) {
+                    throw new NotFoundError('No existe el concepto SALARIO_BASE.');
+                }
+
+                const desde = /^\d{4}-\d{2}-\d{2}$/.test(salarioDesde || '')
+                    ? salarioDesde
+                    : new Date().toISOString().slice(0, 10);
+
+                // No se cambia effective_to: marcar como INACTIVA basta para que
+                // las consultas de salario vigente ignoren el registro anterior
+                // y evita fechas fin anteriores al inicio del propio registro.
+                await client.query(
+                    `UPDATE employee_compensations ec
+                        SET status = 'INACTIVA'
+                      WHERE ec.employee_id = $1
+                        AND ec.status = 'ACTIVA'
+                        AND ec.concept_id = $2`,
+                    [id, concept.rows[0].id]
+                );
+
+                await client.query(
+                    `INSERT INTO employee_compensations
+                         (employee_id, concept_id, amount, effective_from, status, created_by)
+                     VALUES ($1, $2, $3, $4::date, 'ACTIVA', $5)`,
+                    [id, concept.rows[0].id, salarioBase, desde, actualizadoPor]
+                );
+                finalSalary = round2(salarioBase);
+            } else {
+                const vigente = (await client.query(
+                    `SELECT ec.amount
+                       FROM employee_compensations ec
+                       INNER JOIN payroll_concepts pc
+                           ON pc.id = ec.concept_id AND pc.code = 'SALARIO_BASE' AND pc.active = TRUE
+                      WHERE ec.employee_id = $1 AND ec.status = 'ACTIVA'
+                      ORDER BY ec.effective_from DESC, ec.id DESC
+                      LIMIT 1`,
+                    [id]
+                )).rows[0];
+                finalSalary = vigente ? toNumber(vigente.amount) : null;
+            }
+
+            return {
+                id: employee.id,
+                employeeCode: employee.employee_code,
+                name: nombre,
+                email: correo,
+                position: employee.position,
+                department: employee.department,
+                hireDate: employee.hire_date,
+                status: employee.status,
+                paymentType: employee.payment_type,
+                payFrequency: employee.pay_frequency,
+                hourlyRate: toNumber(employee.hourly_rate),
+                monthlyHours: toNumber(employee.monthly_hours),
+                salarioBase: finalSalary
+            };
+        });
     }
 
     async getEmployeeById(employeeId) {
@@ -173,7 +643,154 @@ class PayrollRepository {
             status: null,
             limit: 1
         });
-        return employees[0] || null;
+        const employee = employees[0];
+        if (!employee) return null;
+
+        const access = await this._query(
+            `SELECT u.id, u.email, u.active
+               FROM users u
+              INNER JOIN employees e ON e.person_id = u.person_id
+             WHERE e.id = $1
+             ORDER BY u.id
+             LIMIT 1`,
+            [employeeId]
+        );
+        const row = access.rows[0];
+
+        return {
+            ...employee,
+            acceso: row
+                ? { userId: row.id, email: row.email, active: row.active }
+                : null
+        };
+    }
+
+    /**
+     * Crea (o rehabilita) el usuario del portal usando la MISMA persona del
+     * empleado. Esa coincide con users.person_id y es lo que valida
+     * getEmployeeByUserId al resolver /mi-cuenta.
+     */
+    async upsertEmployeeUser({ empleadoId, passwordHash }) {
+        const id = Number(empleadoId);
+        if (!Number.isSafeInteger(id) || id <= 0) {
+            throw new ValidationError('El identificador del empleado no es valido.');
+        }
+
+        return this._withTransaction(async client => {
+            const employee = (await client.query(
+                `SELECT e.id, e.person_id, e.status, p.name, p.email
+                   FROM employees e
+                  INNER JOIN person p ON p.id = e.person_id
+                 WHERE e.id = $1`,
+                [id]
+            )).rows[0];
+
+            if (!employee) {
+                throw new NotFoundError('Empleado no encontrado.');
+            }
+            if (employee.status !== 'ACTIVO') {
+                throw new ConflictError('Solo se puede dar acceso a un empleado activo.');
+            }
+            if (!employee.email) {
+                throw new ValidationError(
+                    'El empleado no tiene correo. Actualiza su ficha antes de crear el acceso.'
+                );
+            }
+
+            const profile = (await client.query(
+                `SELECT id FROM profiles WHERE LOWER(name) = 'empleado' AND active = TRUE LIMIT 1`
+            )).rows[0];
+            if (!profile) {
+                throw new NotFoundError('No existe el perfil empleado.');
+            }
+
+            const existing = (await client.query(
+                `SELECT id FROM users
+                  WHERE person_id = $1 OR LOWER(email) = LOWER($2)
+                  ORDER BY id
+                  LIMIT 1`,
+                [employee.person_id, employee.email]
+            )).rows[0];
+
+            let userId;
+            let accion;
+
+            if (existing) {
+                // Reutiliza el usuario (por ejemplo, uno creado por registro
+                // publico con el mismo correo) y lo vincula a la persona real.
+                await client.query(
+                    `UPDATE users
+                        SET name = $1, email = $2, password = $3,
+                            person_id = $4, active = TRUE,
+                            failed_login_attempts = 0, locked_until = NULL
+                      WHERE id = $5`,
+                    [employee.name, employee.email, passwordHash, employee.person_id, existing.id]
+                );
+                userId = existing.id;
+                accion = 'actualizado';
+            } else {
+                const inserted = (await client.query(
+                    `INSERT INTO users (name, email, password, person_id, active)
+                     VALUES ($1, $2, $3, $4, TRUE)
+                     RETURNING id`,
+                    [employee.name, employee.email, passwordHash, employee.person_id]
+                )).rows[0];
+                userId = inserted.id;
+                accion = 'creado';
+            }
+
+            await client.query(
+                `INSERT INTO user_profiles (user_id, profile_id, active)
+                 VALUES ($1, $2, TRUE)
+                 ON CONFLICT (user_id, profile_id) DO UPDATE SET active = TRUE`,
+                [userId, profile.id]
+            );
+
+            return { empleadoId: id, userId, email: employee.email, accion };
+        });
+    }
+
+    async getEmployeeByUserId(userId) {
+        const result = await this._query(
+            `SELECT e.id,
+                    e.employee_code,
+                    p.name,
+                    p.email,
+                    e.position,
+                    e.department,
+                    TO_CHAR(e.hire_date, 'YYYY-MM-DD') AS hire_date,
+                    e.status,
+                    e.payment_type,
+                    e.pay_frequency,
+                    e.hourly_rate,
+                    e.monthly_hours
+             FROM users u
+             INNER JOIN person p ON p.id = u.person_id AND p.active = TRUE
+             INNER JOIN employees e ON e.person_id = p.id
+             WHERE u.id = $1
+               AND u.active = TRUE
+               AND e.status = 'ACTIVO'
+             LIMIT 1`,
+            [userId]
+        );
+
+        const row = result.rows[0];
+        if (!row) return null;
+
+        return {
+            id: row.id,
+            codigo: row.employee_code,
+            nombre: row.name,
+            correo: row.email,
+            puesto: row.position,
+            departamento: row.department,
+            fechaIngreso: row.hire_date,
+            estado: row.status,
+            tipoPago: row.payment_type,
+            frecuenciaPago: row.pay_frequency,
+            tarifaHora: toNumber(row.hourly_rate),
+            horasMensuales: toNumber(row.monthly_hours)
+        };
     }
 
     async getSalary(employeeId) {
@@ -262,6 +879,57 @@ class PayrollRepository {
         }));
     }
 
+    async createBonus({ employeeId, periodId, conceptId, amount, reason = null, createdBy = null }) {
+        const result = await this._query(
+            `INSERT INTO bonus_entries
+                 (employee_id, concept_id, period_id, amount, reason, status, created_by)
+             VALUES ($1, $2, $3, $4, $5, 'PENDIENTE', $6)
+             RETURNING id, employee_id, concept_id, amount, reason, status`,
+            [employeeId, conceptId, periodId, amount, reason, createdBy]
+        );
+
+        const row = result.rows[0];
+        return {
+            ...row,
+            amount: toNumber(row.amount)
+        };
+    }
+
+    async approveBonus(bonoId) {
+        return this._withTransaction(async client => {
+            const current = await client.query(
+                `SELECT id, status
+                 FROM bonus_entries
+                 WHERE id = $1
+                 FOR UPDATE`,
+                [bonoId]
+            );
+
+            const row = current.rows[0];
+            if (!row) {
+                throw new NotFoundError('Bono no encontrado.');
+            }
+            if (row.status === 'APROBADO') {
+                return row;
+            }
+            if (row.status !== 'PENDIENTE') {
+                throw new ConflictError(
+                    `El bono esta ${row.status.toLowerCase()}; no se puede aprobar.`
+                );
+            }
+
+            const result = await client.query(
+                `UPDATE bonus_entries
+                 SET status = 'APROBADO'
+                 WHERE id = $1
+                 RETURNING id, status`,
+                [bonoId]
+            );
+
+            return result.rows[0];
+        });
+    }
+
     async listOvertime({ empleadoId = null, periodo = null } = {}) {
         const result = await this._query(
             `SELECT o.id,
@@ -306,6 +974,187 @@ class PayrollRepository {
         }));
     }
 
+    async createOvertime({
+        employeeId,
+        periodId,
+        conceptId,
+        workDate,
+        hours,
+        rateMultiplier,
+        hourlyRate,
+        amount,
+        createdBy = null
+    }) {
+        const result = await this._query(
+            `INSERT INTO overtime_entries
+                 (employee_id, concept_id, period_id, work_date, hours,
+                  rate_multiplier, hourly_rate, amount, status, created_by)
+             VALUES ($1, $2, $3, $4::date, $5, $6, $7, $8, 'PENDIENTE', $9)
+             RETURNING id, employee_id, concept_id, period_id, work_date,
+                       hours, rate_multiplier, hourly_rate, amount, status`,
+            [
+                employeeId,
+                conceptId,
+                periodId,
+                workDate,
+                hours,
+                rateMultiplier,
+                hourlyRate,
+                amount,
+                createdBy
+            ]
+        );
+
+        const row = result.rows[0];
+        return {
+            ...row,
+            hours: toNumber(row.hours),
+            rate_multiplier: toNumber(row.rate_multiplier),
+            hourly_rate: toNumber(row.hourly_rate),
+            amount: toNumber(row.amount)
+        };
+    }
+
+    async approveOvertime(horasExtraId, approvedBy = null) {
+        return this._withTransaction(async client => {
+            const current = await client.query(
+                `SELECT id, status
+                 FROM overtime_entries
+                 WHERE id = $1
+                 FOR UPDATE`,
+                [horasExtraId]
+            );
+
+            const row = current.rows[0];
+            if (!row) {
+                throw new NotFoundError('Registro de horas extra no encontrado.');
+            }
+            if (row.status === 'APROBADO') {
+                return row;
+            }
+            if (row.status !== 'PENDIENTE') {
+                throw new ConflictError(
+                    `El registro de horas extra esta ${row.status.toLowerCase()}; no se puede aprobar.`
+                );
+            }
+
+            const result = await client.query(
+                `UPDATE overtime_entries
+                 SET status = 'APROBADO',
+                     approved_by = $2
+                 WHERE id = $1
+                 RETURNING id, status`,
+                [horasExtraId, approvedBy]
+            );
+
+            return result.rows[0];
+        });
+    }
+
+    async listTimeEntries({ empleadoId = null, estado = null, limit = 200 } = {}) {
+        const safeLimit = Math.max(1, Math.min(Number(limit) || 200, 500));
+        const result = await this._query(
+            `SELECT t.id,
+                    t.employee_id,
+                    e.employee_code,
+                    p.name AS employee_name,
+                    TO_CHAR(t.work_date, 'YYYY-MM-DD') AS work_date,
+                    t.hours,
+                    t.hourly_rate,
+                    t.notes,
+                    t.status
+             FROM time_entries t
+             INNER JOIN employees e ON e.id = t.employee_id
+             INNER JOIN person p ON p.id = e.person_id
+             WHERE ($1::int IS NULL OR t.employee_id = $1)
+               AND ($2::text IS NULL OR t.status = $2)
+             ORDER BY t.work_date DESC, t.id DESC
+             LIMIT $3`,
+            [empleadoId, estado, safeLimit]
+        );
+
+        return result.rows.map(row => ({
+            id: row.id,
+            employeeId: row.employee_id,
+            employeeCode: row.employee_code,
+            employeeName: row.employee_name,
+            workDate: row.work_date,
+            hours: toNumber(row.hours),
+            hourlyRate: toNumber(row.hourly_rate),
+            amount: toNumber(row.hours) * toNumber(row.hourly_rate),
+            notes: row.notes,
+            status: row.status
+        }));
+    }
+
+    async createTimeEntry({ employeeId, workDate, hours, hourlyRate, notes = null, createdBy = null }) {
+        const existing = await this._query(
+            `SELECT id
+             FROM time_entries
+             WHERE employee_id = $1
+               AND work_date = $2::date`,
+            [employeeId, workDate]
+        );
+
+        if (existing.rows[0]) {
+            throw new ConflictError(
+                'Ya existe un registro de tiempo para este empleado en la fecha indicada.'
+            );
+        }
+
+        const result = await this._query(
+            `INSERT INTO time_entries
+                 (employee_id, work_date, hours, hourly_rate, notes, status, created_by)
+             VALUES ($1, $2::date, $3, $4, $5, 'PENDIENTE', $6)
+             RETURNING id, employee_id, work_date, hours, hourly_rate, notes, status`,
+            [employeeId, workDate, hours, hourlyRate, notes, createdBy]
+        );
+
+        const row = result.rows[0];
+        return {
+            ...row,
+            hours: toNumber(row.hours),
+            hourly_rate: toNumber(row.hourly_rate)
+        };
+    }
+
+    async approveTimeEntry(tiempoId, approvedBy = null) {
+        return this._withTransaction(async client => {
+            const current = await client.query(
+                `SELECT id, status
+                 FROM time_entries
+                 WHERE id = $1
+                 FOR UPDATE`,
+                [tiempoId]
+            );
+
+            const row = current.rows[0];
+            if (!row) {
+                throw new NotFoundError('Registro de tiempo no encontrado.');
+            }
+            if (row.status === 'APROBADO') {
+                return row;
+            }
+            if (row.status !== 'PENDIENTE') {
+                throw new ConflictError(
+                    `El registro de tiempo esta ${row.status.toLowerCase()}; no se puede aprobar.`
+                );
+            }
+
+            const result = await client.query(
+                `UPDATE time_entries
+                 SET status = 'APROBADO',
+                     approved_by = $2,
+                     approved_at = CURRENT_TIMESTAMP
+                 WHERE id = $1
+                 RETURNING id, status`,
+                [tiempoId, approvedBy]
+            );
+
+            return result.rows[0];
+        });
+    }
+
     async listLoans({ empleadoId = null } = {}) {
         const result = await this._query(
             `SELECT l.id,
@@ -316,6 +1165,10 @@ class PayrollRepository {
                     l.balance,
                     l.installment_amount,
                     l.status,
+                    l.requested_installments,
+                    l.request_note,
+                    l.decision_note,
+                    TO_CHAR(l.created_at, 'YYYY-MM-DD') AS created_on,
                     spp.code AS start_period_code,
                     COALESCE(
                         JSON_AGG(
@@ -350,12 +1203,162 @@ class PayrollRepository {
             balance: toNumber(row.balance),
             installmentAmount: toNumber(row.installment_amount),
             status: row.status,
+            requestedInstallments: row.requested_installments === null
+                ? null
+                : Number(row.requested_installments),
+            requestNote: row.request_note,
+            decisionNote: row.decision_note,
+            createdOn: row.created_on,
             startPeriodCode: row.start_period_code,
             installments: (row.installments || []).map(item => ({
                 ...item,
                 monto: toNumber(item.monto)
             }))
         }));
+    }
+
+    // ------------------------------------------------------------------
+    // Solicitudes de prestamo (portal del empleado / bandeja de nomina)
+    // ------------------------------------------------------------------
+    async getPayrollConceptByCode(codigo) {
+        const result = await this._query(
+            `SELECT id, code, name
+               FROM payroll_concepts
+              WHERE code = $1 AND active = TRUE
+              LIMIT 1`,
+            [codigo]
+        );
+        const row = result.rows[0];
+        if (!row) return null;
+        return { id: row.id, code: row.code, name: row.name };
+    }
+
+    async getLoanRequest(loanId) {
+        const result = await this._query(
+            `${LOAN_REQUEST_SELECT} WHERE l.id = $1`,
+            [loanId]
+        );
+        return mapLoanRequest(result.rows[0]);
+    }
+
+    async listPendingLoanRequests() {
+        const result = await this._query(
+            `${LOAN_REQUEST_SELECT}
+              WHERE l.status = 'PENDIENTE'
+              ORDER BY l.created_at, l.id`
+        );
+        return result.rows.map(mapLoanRequest);
+    }
+
+    async createLoanRequest({
+        employeeId,
+        conceptId,
+        principal,
+        installmentAmount,
+        requestedInstallments,
+        requestNote = null,
+        userId = null
+    }) {
+        const result = await this._query(
+            `INSERT INTO employee_loans
+                 (employee_id, concept_id, principal, balance,
+                  installment_amount, requested_installments,
+                  request_note, status, created_by)
+             VALUES ($1, $2, $3, $3, $4, $5, $6, 'PENDIENTE', $7)
+             RETURNING id`,
+            [
+                employeeId,
+                conceptId,
+                principal,
+                installmentAmount,
+                requestedInstallments,
+                requestNote,
+                userId
+            ]
+        );
+
+        return this.getLoanRequest(result.rows[0].id);
+    }
+
+    async resolveLoanRequest({ loanId, accion, periodIds = [], decisionNote = null, userId = null }) {
+        return this._withTransaction(async client => {
+            const locked = await client.query(
+                `SELECT id, principal, requested_installments, status
+                   FROM employee_loans
+                  WHERE id = $1
+                    FOR UPDATE`,
+                [loanId]
+            );
+            const loan = locked.rows[0];
+            if (!loan) {
+                throw new NotFoundError('La solicitud de prestamo no existe.');
+            }
+            if (loan.status !== 'PENDIENTE') {
+                throw new ConflictError(
+                    `La solicitud ya fue ${String(loan.status).toLowerCase()}; no se puede resolver de nuevo.`
+                );
+            }
+
+            if (accion === 'RECHAZAR') {
+                await client.query(
+                    `UPDATE employee_loans
+                        SET status = 'CANCELADO',
+                            decision_note = $2,
+                            approved_by = $3,
+                            approved_at = CURRENT_TIMESTAMP
+                      WHERE id = $1`,
+                    [loanId, decisionNote, userId]
+                );
+            } else {
+                const requested = Number(loan.requested_installments) || 1;
+                const chosen = periodIds.slice(0, requested);
+                if (chosen.length < requested) {
+                    throw new ValidationError(
+                        `Faltan periodos para programar ${requested} cuota(s). Crea los periodos necesarios antes de aprobar.`
+                    );
+                }
+
+                const periods = await client.query(
+                    `SELECT id, code FROM pay_periods WHERE id = ANY($1::int[]) ORDER BY code`,
+                    [chosen]
+                );
+                if (periods.rows.length !== chosen.length) {
+                    throw new ValidationError('Uno de los periodos seleccionados no existe.');
+                }
+
+                const orderedIds = periods.rows.map(row => row.id);
+                const totalCents = Math.round(Number(loan.principal) * 100);
+                const baseCents = Math.floor(totalCents / requested);
+                const lastCents = totalCents - baseCents * (requested - 1);
+
+                for (let index = 0; index < requested; index += 1) {
+                    const amountCents = index === requested - 1 ? lastCents : baseCents;
+                    await client.query(
+                        `INSERT INTO loan_installments
+                             (loan_id, period_id, installment_number, amount)
+                         VALUES ($1, $2, $3, $4)`,
+                        [loanId, orderedIds[index], index + 1, amountCents / 100]
+                    );
+                }
+
+                await client.query(
+                    `UPDATE employee_loans
+                        SET status = 'ACTIVO',
+                            start_period_id = $2,
+                            approved_by = $3,
+                            approved_at = CURRENT_TIMESTAMP,
+                            decision_note = NULL
+                      WHERE id = $1`,
+                    [loanId, orderedIds[0], userId]
+                );
+            }
+
+            const updated = await client.query(
+                `${LOAN_REQUEST_SELECT} WHERE l.id = $1`,
+                [loanId]
+            );
+            return mapLoanRequest(updated.rows[0]);
+        });
     }
 
     async getBaseSalaries(employeeIds, referenceDate) {
@@ -1335,8 +2338,6 @@ class PayrollRepository {
         });
     }
 }
-
-module.exports = PayrollRepository;
 
 module.exports = PayrollRepository;
 

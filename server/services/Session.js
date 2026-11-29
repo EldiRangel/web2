@@ -1,6 +1,7 @@
 ﻿const bcrypt    = require('bcrypt');
 const userModel = require('../models/userModel');
 const crypto    = require('crypto');
+const { resolveRegistrationProfiles } = require('../src/security/RegistrationPolicy');
 
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_MINUTES     = 15;
@@ -20,7 +21,7 @@ const Session = {
     },
 
  
-    async Register({ name, email, password, profiles }) {
+    async Register({ name, email, password }) {
         if (!name || !email || !password) {
             return { success: false, message: 'Nombre, email y contrasena son obligatorios' };
         }
@@ -37,26 +38,16 @@ const Session = {
             return { success: false, message: 'La contrasena debe tener al menos 6 caracteres' };
         }
 
-        
-        if (!Array.isArray(profiles) || profiles.length === 0) {
+        // Los perfiles se resuelven en servidor; el cliente no participa.
+        const profiles = resolveRegistrationProfiles();
+        const perfilesValidos = await userModel.findProfilesByNames(profiles);
+        if (perfilesValidos.length !== profiles.length) {
             return {
                 success: false,
-                message: 'Debes seleccionar al menos un perfil.'
+                message: 'El perfil de registro no esta disponible. Contacta al administrador.'
             };
         }
 
-       
-        const perfilesValidos = await userModel.findProfilesByNames(profiles);
-        if (perfilesValidos.length !== profiles.length) {
-            const encontrados = perfilesValidos.map(p => p.name);
-            const noEncontrados = profiles.filter(p => !encontrados.includes(p));
-            return {
-                success: false,
-                message: `Perfiles invalidos: ${noEncontrados.join(', ')}`,
-                validProfiles: encontrados
-            };
-        }
-       
         const existing = await userModel.findByEmail(email);
         if (existing) {
             return { success: false, message: 'El email ya esta registrado' };
@@ -205,25 +196,29 @@ const Session = {
     },
 
     async IncrementFailedAttempts(pool, userId) {
-        const row = await pool.query(
-            `SELECT failed_login_attempts FROM users WHERE id = $1`,
+        // Reiniciar un bloqueo ya vencido antes de contar el intento actual.
+        await pool.query(
+            `UPDATE users
+                SET failed_login_attempts = 0,
+                    locked_until = NULL
+              WHERE id = $1
+                AND locked_until IS NOT NULL
+                AND locked_until < NOW()`,
             [userId]
         );
-        const current = row.rows[0] ? row.rows[0].failed_login_attempts : 0;
-        const next = current + 1;
 
-        if (next >= MAX_FAILED_ATTEMPTS) {
-            const lockedUntil = new Date(Date.now() + LOCKOUT_MINUTES * 60 * 1000);
-            await pool.query(
-                `UPDATE users SET failed_login_attempts = $1, locked_until = $2 WHERE id = $3`,
-                [next, lockedUntil, userId]
-            );
-        } else {
-            await pool.query(
-                `UPDATE users SET failed_login_attempts = $1 WHERE id = $2`,
-                [next, userId]
-            );
-        }
+        // Incremento atomico: dos intentos concurrentes no se pierden.
+        await pool.query(
+            `UPDATE users
+                SET failed_login_attempts = failed_login_attempts + 1,
+                    locked_until = CASE
+                        WHEN failed_login_attempts + 1 >= $2
+                        THEN NOW() + ($3::text || ' minutes')::interval
+                        ELSE locked_until
+                    END
+              WHERE id = $1`,
+            [userId, MAX_FAILED_ATTEMPTS, String(LOCKOUT_MINUTES)]
+        );
     },
 
     async ResetFailedAttempts(pool, userId) {
@@ -279,59 +274,12 @@ const Session = {
         return null;
     },
 
-    // ------------------------------------------------------------------
-    // Recuperacion de contrasena
-    // ------------------------------------------------------------------
-    async SavePasswordRecovery(pool, userId, token, expiresAt) {
+    async RevokeUserSessions(pool, userId) {
+        // connect-pg-simple guarda el objeto de sesion en `sess` (JSONB).
         await pool.query(
-            `INSERT INTO password_recovery (user_id, token, expires_at) VALUES ($1, $2, $3)`,
-            [userId, token, expiresAt]
+            `DELETE FROM session WHERE sess->'user'->>'UserID' = $1`,
+            [String(userId)]
         );
-    },
-
-    async VerifyPasswordRecovery(pool, token) {
-        const result = await pool.query(
-            `SELECT id, user_id, expires_at, used FROM password_recovery WHERE token = $1`,
-            [token]
-        );
-        const row = result.rows[0];
-        if (!row || row.used) return false;
-        if (new Date(row.expires_at) < new Date()) return false;
-        return true;
-    },
-
-    async ResetPasswordWithToken(pool, token, password) {
-        const result = await pool.query(
-            `SELECT id, user_id, expires_at, used FROM password_recovery WHERE token = $1`,
-            [token]
-        );
-        const row = result.rows[0];
-        if (!row || row.used) {
-            return { success: false, message: 'Token invalido o ya utilizado.' };
-        }
-        if (new Date(row.expires_at) < new Date()) {
-            return { success: false, message: 'Token expirado.' };
-        }
-
-        const passwordHash = await bcrypt.hash(password, 10);
-
-        await pool.query('BEGIN');
-        try {
-            await pool.query(
-                `UPDATE users SET password = $1 WHERE id = $2`,
-                [passwordHash, row.user_id]
-            );
-            await pool.query(
-                `UPDATE password_recovery SET used = TRUE WHERE id = $1`,
-                [row.id]
-            );
-            await pool.query('COMMIT');
-        } catch (err) {
-            await pool.query('ROLLBACK');
-            throw err;
-        }
-
-        return { success: true, userId: row.user_id };
     }
 
 };

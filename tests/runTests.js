@@ -8,7 +8,13 @@ const projectRoot = path.join(__dirname, '..');
 const tests = [
     path.join(__dirname, 'Security.test.js'),
     path.join(__dirname, 'Dispatcher.test.js'),
-    path.join(__dirname, 'BusinessLayer.test.js')
+    path.join(__dirname, 'BusinessLayer.test.js'),
+    path.join(__dirname, 'EmployeePortal.test.js'),
+    path.join(__dirname, 'LoanRequests.test.js'),
+    path.join(__dirname, 'SecurityRegression.test.js'),
+    path.join(__dirname, 'DatabaseIntegrity.test.js'),
+    path.join(__dirname, 'FrontendUX.test.js'),
+    path.join(__dirname, 'ReactFrontend.test.js')
 ];
 
 const payrollTest = path.join(__dirname, 'PayrollCalculator.test.js');

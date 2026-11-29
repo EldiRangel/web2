@@ -52,6 +52,19 @@ function optionalEnum(data, field, allowed, defaultValue) {
     return value;
 }
 
+// Los identificadores de columna son sensibles a mayusculas (fechaIngreso),
+// por eso no usamos optionalEnum: ese helper normaliza todo a MAYUSCULAS.
+function optionalCaseSensitiveEnum(data, field, allowed, defaultValue) {
+    const value = data[field];
+    if (value === undefined || value === null || value === '') return defaultValue;
+    if (typeof value !== 'string' || !allowed.includes(value)) {
+        throw new ValidationError(
+            `El campo ${field} debe ser uno de: ${allowed.join(', ')}.`
+        );
+    }
+    return value;
+}
+
 function requirePositiveIntegerParam(data, field) {
     const value = data[field];
 
@@ -74,6 +87,48 @@ function optionalPositiveIntegerParam(data, field) {
     }
 
     return value;
+}
+
+function optionalNonNegativeIntegerParam(data, field) {
+    const value = data[field];
+
+    if (value === undefined) {
+        return undefined;
+    }
+
+    if (!Number.isSafeInteger(value) || value < 0) {
+        throw new ValidationError(`El campo ${field} debe ser un entero no negativo.`);
+    }
+
+    return value;
+}
+
+function optionalBooleanParam(data, field) {
+    const value = data[field];
+
+    if (value === undefined) {
+        return undefined;
+    }
+
+    if (typeof value !== 'boolean') {
+        throw new ValidationError(`El campo ${field} debe ser booleano.`);
+    }
+
+    return value;
+}
+
+function optionalTextParam(data, field, max = 100) {
+    const value = data[field];
+
+    if (value === undefined || value === null || value === '') {
+        return undefined;
+    }
+
+    if (typeof value !== 'string') {
+        throw new ValidationError(`El campo ${field} debe ser texto.`);
+    }
+
+    return value.trim().slice(0, max);
 }
 
 function requirePeriodParam(data, field) {
@@ -148,7 +203,10 @@ function registerPlaceholderMethods(registry) {
             const limite = optionalPositiveIntegerParam(data, 'limite');
             return {
                 estado: optionalEnum(data, 'estado', ['ACTIVO', 'INACTIVO', 'TODOS'], 'ACTIVO'),
-                limite: limite || 100
+                limite: limite || 100,
+                paginado: optionalBooleanParam(data, 'paginado') || false,
+                offset: optionalNonNegativeIntegerParam(data, 'offset') || 0,
+                busqueda: optionalTextParam(data, 'busqueda') || ''
             };
         },
         execute: placeholder('Empleados.listar')
@@ -163,6 +221,17 @@ function registerPlaceholderMethods(registry) {
             return { empleadoId: requirePositiveIntegerParam(data, 'empleadoId') };
         },
         execute: placeholder('Empleados.consultar')
+    });
+
+    registry.register({
+        subsystem: SUBSYSTEM,
+        className: 'Empleados',
+        method: 'actualizar',
+        validate: params => {
+            const data = ensureParams(params);
+            return { ...data, empleadoId: requirePositiveIntegerParam(data, 'empleadoId') };
+        },
+        execute: placeholder('Empleados.actualizar')
     });
 
     registry.register({
@@ -306,10 +375,76 @@ function registerBusinessMethods(registry, repository) {
             const limite = optionalBusinessPositiveInteger(data, 'limite');
             return {
                 estado: optionalBusinessEnum(data, 'estado', ['ACTIVO', 'INACTIVO', 'TODOS'], 'ACTIVO'),
-                limite: limite || 100
+                limite: limite || 100,
+                paginado: optionalBooleanParam(data, 'paginado') || false,
+                offset: optionalNonNegativeIntegerParam(data, 'offset') || 0,
+                busqueda: optionalTextParam(data, 'busqueda') || '',
+                orden: optionalCaseSensitiveEnum(
+                    data,
+                    'orden',
+                    ['nombre', 'codigo', 'puesto', 'departamento', 'fechaIngreso', 'estado'],
+                    ''
+                ),
+                direccion: optionalCaseSensitiveEnum(data, 'direccion', ['ASC', 'DESC'], 'ASC')
             };
         },
         execute: params => empleados.listar(params)
+    });
+
+    registry.register({
+        subsystem: SUBSYSTEM,
+        className: 'Empleados',
+        method: 'crear',
+        validate: params => {
+            const data = ensureBusinessParams(params);
+            return {
+                codigo: data.codigo,
+                nombre: data.nombre,
+                correo: data.correo,
+                puesto: data.puesto,
+                departamento: data.departamento,
+                fechaIngreso: data.fechaIngreso,
+                paymentType: data.paymentType || 'FIJO',
+                payFrequency: data.payFrequency || 'MENSUAL',
+                hourlyRate: data.hourlyRate,
+                monthlyHours: data.monthlyHours,
+                salarioBase: data.salarioBase,
+                creadoPor: data.creadoPor
+            };
+        },
+        execute: (params, context) => empleados.crear({
+            ...params,
+            creadoPor: context && context.userId ? context.userId : params.creadoPor
+        })
+    });
+
+    registry.register({
+        subsystem: SUBSYSTEM,
+        className: 'Empleados',
+        method: 'actualizar',
+        validate: params => {
+            const data = ensureBusinessParams(params);
+            return {
+                empleadoId: requireBusinessPositiveInteger(data, 'empleadoId'),
+                codigo: data.codigo,
+                nombre: data.nombre,
+                correo: data.correo,
+                puesto: data.puesto,
+                departamento: data.departamento,
+                fechaIngreso: data.fechaIngreso,
+                paymentType: data.paymentType || 'FIJO',
+                payFrequency: data.payFrequency || 'MENSUAL',
+                hourlyRate: data.hourlyRate,
+                monthlyHours: data.monthlyHours,
+                salarioBase: data.salarioBase,
+                salarioDesde: data.salarioDesde,
+                actualizadoPor: data.actualizadoPor
+            };
+        },
+        execute: (params, context) => empleados.actualizar({
+            ...params,
+            actualizadoPor: context && context.userId ? context.userId : params.actualizadoPor
+        })
     });
 
     registry.register({
