@@ -275,8 +275,6 @@ export default function EmployeesPage() {
     return (
         <>
             <PageHeader
-                title="Empleados"
-                subtitle="Consulta el personal, su estado y su salario base vigente."
                 actions={manage ? (
                     <button type="button" className="btn btn-primary" onClick={() => setFormMode('create')}>
                         <Icon name="plus" size={16} /> Registrar empleado

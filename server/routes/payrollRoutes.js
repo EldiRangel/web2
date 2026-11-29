@@ -324,8 +324,8 @@ router.post('/api/payroll/periodos', requireSession, requireWrite, async (req, r
     }
 });
 
-// Acceso al portal del empleado. El usuario se vincula a la misma persona del
-// empleado, que es lo que EmployeePortalService valida en /mi-cuenta.
+// Correo y acceso al portal del empleado. El usuario se vincula a la misma
+// persona del empleado, que es lo que EmployeePortalService valida en /mi-cuenta.
 router.post('/api/payroll/empleados/:empleadoId/acceso', requireSession, requireWrite, async (req, res) => {
     const empleadoId = Number(req.params.empleadoId);
     if (!Number.isSafeInteger(empleadoId) || empleadoId <= 0) {
@@ -335,8 +335,17 @@ router.post('/api/payroll/empleados/:empleadoId/acceso', requireSession, require
         });
     }
 
-    const { password } = req.body || {};
-    if (typeof password !== 'string' || password.length < 6 || password.length > 128) {
+    const { correo, password } = req.body || {};
+    const cleanCorreo = correo === undefined || correo === null ? null : String(correo).trim();
+    if (cleanCorreo !== null
+        && (cleanCorreo.length > 150 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanCorreo))) {
+        return res.status(400).json({
+            success: false,
+            message: 'El correo electronico del acceso no es valido'
+        });
+    }
+    if (password !== undefined && password !== null && password !== ''
+        && (typeof password !== 'string' || password.length < 6 || password.length > 128)) {
         return res.status(400).json({
             success: false,
             message: 'La contraseña debe tener entre 6 y 128 caracteres'
@@ -344,14 +353,25 @@ router.post('/api/payroll/empleados/:empleadoId/acceso', requireSession, require
     }
 
     try {
-        const passwordHash = await bcrypt.hash(password, 12);
-        const acceso = await repository.upsertEmployeeUser({ empleadoId, passwordHash });
+        const passwordHash = password ? await bcrypt.hash(password, 12) : null;
+        const acceso = await repository.upsertEmployeeUser({
+            empleadoId,
+            correo: cleanCorreo,
+            passwordHash
+        });
+
+        let message = 'Correo actualizado. El empleado entrara con la nueva direccion.';
+        if (acceso.accesoCreado) {
+            message = 'Acceso creado. El empleado ya puede iniciar sesion con su correo.';
+        } else if (acceso.claveActualizada && acceso.correoActualizado) {
+            message = 'Correo y contraseña actualizados. El empleado ya puede iniciar sesion.';
+        } else if (acceso.claveActualizada) {
+            message = 'Contraseña actualizada. El empleado ya puede iniciar sesion con su correo.';
+        }
 
         return res.status(201).json({
             success: true,
-            message: acceso.accion === 'creado'
-                ? 'Acceso creado. El empleado ya puede iniciar sesion con su correo.'
-                : 'Contraseña actualizada. El empleado ya puede iniciar sesion con su correo.',
+            message,
             data: acceso
         });
     } catch (error) {

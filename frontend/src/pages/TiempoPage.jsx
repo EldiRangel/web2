@@ -216,8 +216,6 @@ export default function TiempoPage() {
     return (
         <>
             <PageHeader
-                title="Control de tiempo"
-                subtitle="Registra horas normales y apruebalas para el calculo."
                 actions={canCreate ? (
                     <button type="button" className="btn btn-primary" data-new-time onClick={openDialog}>
                         <Icon name="plus" size={16} /> Registrar tiempo

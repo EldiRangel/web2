@@ -113,7 +113,6 @@ function useEmployeeForm(initial) {
     const [form, setForm] = useState(() => ({
         codigo: initial.codigo || '',
         nombre: initial.nombre || '',
-        correo: initial.correo || '',
         puesto: initial.puesto || '',
         departamento: initial.departamento || '',
         fechaIngreso: initial.fechaIngreso || todayISO(),
@@ -153,7 +152,6 @@ function useEmployeeForm(initial) {
     const payload = () => ({
         codigo: form.codigo.trim(),
         nombre: form.nombre.trim(),
-        correo: form.correo.trim() || null,
         puesto: form.puesto.trim() || null,
         departamento: form.departamento.trim() || null,
         fechaIngreso: form.fechaIngreso,
@@ -179,7 +177,6 @@ export function EmployeeFormDialog({ open, edit = false, employee = null, salary
         ? {
             codigo: employee.codigo,
             nombre: employee.nombre,
-            correo: employee.correo || '',
             puesto: employee.puesto || '',
             departamento: employee.departamento || '',
             fechaIngreso: employee.fechaIngreso,
@@ -195,7 +192,6 @@ export function EmployeeFormDialog({ open, edit = false, employee = null, salary
     const { form, setForm, validate, payload } = useEmployeeForm(initial);
     const [busy, setBusy] = useState(false);
     const [generalError, setGeneralError] = useState('');
-    const [accessOpen, setAccessOpen] = useState(false);
     const porHora = form.tipoPago === 'POR_HORA';
     const formId = edit ? 'employee-edit-form' : 'employee-form';
     const prefix = edit ? 'edit-' : '';
@@ -215,6 +211,9 @@ export function EmployeeFormDialog({ open, edit = false, employee = null, salary
         setBusy(true);
         try {
             const data = payload();
+            // El correo se administra en Correos; al editar solo lo conservamos
+            // para que la actualizacion de la ficha no lo deje vacio.
+            if (edit) data.correo = employee && employee.correo ? employee.correo : null;
             if (edit) {
                 unwrap(
                     await PayrollApi.updateEmployee({ empleadoId: employee.id, ...data }),
@@ -236,16 +235,6 @@ export function EmployeeFormDialog({ open, edit = false, employee = null, salary
 
     const footer = (
         <>
-            {edit && (
-                <button
-                    type="button"
-                    className="btn btn-secondary"
-                    onClick={() => setAccessOpen(true)}
-                >
-                    <Icon name="user" size={16} />
-                    {employee && employee.acceso ? 'Cambiar contraseña' : 'Crear acceso'}
-                </button>
-            )}
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancelar</button>
             <button type="submit" form={formId} className="btn btn-primary" disabled={busy}>
                 <Icon name={edit ? 'check' : 'plus'} size={16} />
@@ -272,14 +261,6 @@ export function EmployeeFormDialog({ open, edit = false, employee = null, salary
                         ? 'Si el empleado no tenia salario, indicalo aqui para poder calcular la prenomina. El salario anterior se conserva en el historial.'
                         : 'El codigo debe ser unico. El salario base o la tarifa por hora se guardan como compensacion vigente desde la fecha de ingreso.'}
                 />
-                {edit && (
-                    <AlertBox
-                        type="info"
-                        message={employee && employee.acceso
-                            ? `Acceso al portal activo con ${employee.acceso.email}. Puedes cambiar su contraseña.`
-                            : 'Este empleado aun no tiene acceso al portal. Usa «Crear acceso» para asignarle una contraseña.'}
-                    />
-                )}
                 {generalError && <AlertBox message={generalError} />}
                 <form id={formId} onSubmit={submit} noValidate>
                     <div className="form-grid">
@@ -300,15 +281,6 @@ export function EmployeeFormDialog({ open, edit = false, employee = null, salary
                                 onChange={change('nombre')}
                                 placeholder="Nombre y apellido"
                                 aria-invalid={Boolean(form.errors.nombre)}
-                            />
-                        </Field>
-                        <Field label="Correo (opcional)" htmlFor={fieldId('email')}>
-                            <input
-                                id={fieldId('email')}
-                                type="email"
-                                value={form.correo}
-                                onChange={change('correo')}
-                                placeholder="nombre@empresa.com"
                             />
                         </Field>
                         <Field label="Puesto (opcional)" htmlFor={fieldId('position')}>
@@ -345,90 +317,7 @@ export function EmployeeFormDialog({ open, edit = false, employee = null, salary
                     </div>
                 </form>
             </Modal>
-
-            {edit && employee && (
-                <EmployeeAccessDialog
-                    open={accessOpen}
-                    employeeId={employee.id}
-                    currentEmail={employee.acceso && employee.acceso.email}
-                    onClose={() => setAccessOpen(false)}
-                />
-            )}
         </>
-    );
-}
-
-function EmployeeAccessDialog({ open, employeeId, currentEmail, onClose }) {
-    const [password, setPassword] = useState('');
-    const [error, setError] = useState('');
-    const [busy, setBusy] = useState(false);
-
-    const submit = async event => {
-        event.preventDefault();
-        setError('');
-        if (password.length < 6) {
-            setError('La contraseña debe tener al menos 6 caracteres.');
-            return;
-        }
-
-        setBusy(true);
-        try {
-            unwrap(
-                await PayrollApi.grantEmployeeAccess({ empleadoId: employeeId, password }),
-                'No se pudo guardar el acceso.'
-            );
-            toast('Acceso guardado. El empleado puede iniciar sesion con su correo.', 'success');
-            setPassword('');
-            onClose();
-        } catch (requestError) {
-            setError(requestError.message || 'No se pudo guardar el acceso.');
-        } finally {
-            setBusy(false);
-        }
-    };
-
-    return (
-        <Modal
-            open={open}
-            title="Acceso al portal"
-            subtitle={currentEmail ? 'Cambia la contraseña del empleado.' : 'Crea la cuenta con la que entrara a Mi cuenta.'}
-            onClose={onClose}
-            size="modal-sm"
-            footer={(
-                <>
-                    <button type="button" className="btn btn-secondary" onClick={onClose}>Cancelar</button>
-                    <button type="submit" form="employee-access-form" className="btn btn-primary" disabled={busy}>
-                        {busy ? 'Guardando...' : 'Guardar acceso'}
-                    </button>
-                </>
-            )}
-        >
-            <AlertBox
-                type="info"
-                message={`El correo de acceso es ${currentEmail || 'el correo de la ficha'}.${currentEmail ? '' : ' Si la ficha no tiene correo, guarda primero ese dato.'}`}
-            />
-            {error && <AlertBox message={error} />}
-            <form id="employee-access-form" onSubmit={submit} noValidate>
-                <Field
-                    label="Contraseña"
-                    htmlFor="employee-access-password"
-                    hint="Minimo 6 caracteres. Compártela con el empleado por un canal seguro."
-                    error={error}
-                    required
-                >
-                    <input
-                        id="employee-access-password"
-                        type="password"
-                        minLength="6"
-                        maxLength="128"
-                        autoComplete="new-password"
-                        value={password}
-                        onChange={event => { setPassword(event.target.value); setError(''); }}
-                        aria-invalid={Boolean(error)}
-                    />
-                </Field>
-            </form>
-        </Modal>
     );
 }
 

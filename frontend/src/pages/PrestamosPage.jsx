@@ -178,10 +178,7 @@ export default function PrestamosPage() {
 
     return (
         <>
-            <PageHeader
-                title="Prestamos"
-                subtitle="Revisa solicitudes pendientes, saldos y cuotas programadas."
-            />
+            <PageHeader />
 
             {catalogError && <AlertBox message={catalogError} type="warning" />}
 

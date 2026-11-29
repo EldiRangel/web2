@@ -171,15 +171,21 @@ válida y revalidada.
 ### Cómo entra un empleado
 
 Registrar un empleado **no crea usuario**. Para habilitarlo, el administrador
-abre **Empleados → Editar** y usa **Crear acceso** (o **Cambiar contraseña**).
-Esa acción crea un `users` con la **misma persona** del empleado y el perfil
-`empleado`, que es lo que valida `/mi-cuenta`. La ficha debe tener correo; si
-no lo tiene, se guarda primero en el mismo formulario. El empleado entra
-después en `/login` con ese correo y la contraseña asignada.
+abre **Correos → Correo y acceso del empleado**, elige la ficha, escribe el
+correo y asigna la contraseña. Esa acción crea un `users` con la **misma
+persona** del empleado y el perfil `empleado`, que es lo que valida
+`/mi-cuenta`. El formulario de **Empleados** ya no gestiona ni el correo ni la
+clave: solo corrige la ficha y el salario. El empleado entra después en
+`/login` con el correo y la contraseña asignados desde Correos.
+
+En esa misma pantalla se puede cambiar el correo y/o la contraseña cuando ya
+existe acceso; dejar la contraseña vacía conserva la actual. Ambos valores se
+guardan en una sola transacción, de modo que la ficha y la cuenta del portal
+quedan siempre sincronizadas.
 
 Un registro público con perfil `empleado` que no esté vinculado a una ficha
 recibe `403` en `/mi-cuenta`; el administrador puede reutilizarlo desde
-**Crear acceso**, que lo vincula a la persona correcta y resetea su clave.
+**Correos**, que lo vincula a la persona correcta y resetea su clave.
 
 ### Solicitudes de préstamo
 
@@ -218,7 +224,7 @@ la sesión.
 | GET | `/api/payroll/pdf/reporte` | Reporte PDF del periodo |
 | GET | `/api/payroll/periodos` | Listar periodos de nómina |
 | POST | `/api/payroll/periodos` | Crear periodo mensual abierto (`admin`/`editor`) |
-| POST | `/api/payroll/empleados/:id/acceso` | Crear/actualizar acceso al portal (`admin`/`editor`) |
+| POST | `/api/payroll/empleados/:id/acceso` | Crear/actualizar correo y acceso al portal (`admin`/`editor`) |
 | POST | `/api/payroll/despidos` | Registrar despido (`admin`/`editor`) |
 | GET | `/api/portal/mi-cuenta` | Datos del empleado en sesión |
 | POST | `/api/portal/prestamos/solicitudes` | Empleado solicita su propio préstamo |

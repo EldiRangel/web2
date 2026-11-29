@@ -107,8 +107,6 @@ export default function DespidosPage() {
     return (
         <>
             <PageHeader
-                title="Despidos"
-                subtitle="Registra ceses y consulta el prorrateo aplicado al periodo."
                 actions={manage && employees.length > 0 ? (
                     <button type="button" className="btn btn-danger" onClick={openDialog}>
                         <Icon name="briefcase" size={16} /> Registrar despido

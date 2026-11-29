@@ -246,8 +246,6 @@ export default function OvertimePage() {
     return (
         <>
             <PageHeader
-                title="Horas extra"
-                subtitle="Registra horas con factor y apruebalas antes del calculo."
                 actions={canCreate ? (
                     <button type="button" className="btn btn-primary" data-new-overtime onClick={openDialog}>
                         <Icon name="plus" size={16} /> Registrar horas extra

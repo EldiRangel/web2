@@ -114,8 +114,6 @@ export default function NominaPage() {
     return (
         <>
             <PageHeader
-                title="Nomina definitiva"
-                subtitle="Cierra el periodo una sola vez. El cierre es irreversible desde la interfaz."
                 actions={actions}
             />
 

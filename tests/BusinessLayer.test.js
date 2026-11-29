@@ -268,6 +268,111 @@ test('upsertEmployeeUser vincula el usuario a la persona del empleado', async ()
     assert.deepEqual(profileInsert, [20, 4]);
 });
 
+test('upsertEmployeeUser actualiza correo y contraseña en una sola transaccion', async () => {
+    const PayrollRepository = require('../server/src/repositories/PayrollRepository');
+    const updates = [];
+    let userUpdateSql = '';
+
+    const client = {
+        async query(sql, params) {
+            if (/SELECT e\.id, e\.person_id, e\.status/.test(sql)) {
+                return {
+                    rows: [{
+                        id: 14,
+                        person_id: 5,
+                        status: 'ACTIVO',
+                        name: 'Cesar Benchimol',
+                        email: 'cesar@empresa.com'
+                    }]
+                };
+            }
+            if (/UPDATE person SET email/.test(sql)) {
+                updates.push(['person', params]);
+                return { rows: [] };
+            }
+            if (/SELECT id FROM profiles/.test(sql)) return { rows: [{ id: 4 }] };
+            if (/SELECT id, person_id FROM users/.test(sql)) {
+                return { rows: [{ id: 20, person_id: 5 }] };
+            }
+            if (/UPDATE users/.test(sql)) {
+                userUpdateSql = sql;
+                updates.push(['users', params]);
+                return { rows: [] };
+            }
+            if (/INSERT INTO user_profiles/.test(sql)) return { rows: [] };
+            return { rows: [] };
+        },
+        release() {}
+    };
+
+    const repository = new PayrollRepository({
+        db: { async connect() { return client; } }
+    });
+
+    const result = await repository.upsertEmployeeUser({
+        empleadoId: 14,
+        correo: 'cesar.nuevo@empresa.com',
+        passwordHash: 'hash-nuevo'
+    });
+
+    assert.equal(result.accion, 'actualizado');
+    assert.equal(result.email, 'cesar.nuevo@empresa.com');
+    assert.equal(result.correoActualizado, true);
+    assert.equal(result.claveActualizada, true);
+    assert.equal(result.accesoCreado, false);
+    assert.deepEqual(updates[0], ['person', ['cesar.nuevo@empresa.com', 5]]);
+    assert.equal(updates[1][1][1], 'cesar.nuevo@empresa.com');
+    assert.equal(updates[1][1][2], 'hash-nuevo');
+    assert.match(userUpdateSql, /password = \$3/);
+});
+
+test('upsertEmployeeUser cambia el correo sin sobrescribir la contraseña', async () => {
+    const PayrollRepository = require('../server/src/repositories/PayrollRepository');
+    let userUpdateSql = '';
+
+    const client = {
+        async query(sql, params) {
+            if (/SELECT e\.id, e\.person_id, e\.status/.test(sql)) {
+                return {
+                    rows: [{
+                        id: 14,
+                        person_id: 5,
+                        status: 'ACTIVO',
+                        name: 'Cesar Benchimol',
+                        email: 'cesar@empresa.com'
+                    }]
+                };
+            }
+            if (/SELECT id FROM profiles/.test(sql)) return { rows: [{ id: 4 }] };
+            if (/SELECT id, person_id FROM users/.test(sql)) {
+                return { rows: [{ id: 20, person_id: 5 }] };
+            }
+            if (/UPDATE users/.test(sql)) {
+                userUpdateSql = sql;
+                return { rows: [] };
+            }
+            if (/INSERT INTO user_profiles/.test(sql)) return { rows: [] };
+            return { rows: [] };
+        },
+        release() {}
+    };
+
+    const repository = new PayrollRepository({
+        db: { async connect() { return client; } }
+    });
+
+    const result = await repository.upsertEmployeeUser({
+        empleadoId: 14,
+        correo: 'cesar.otro@empresa.com'
+    });
+
+    assert.equal(result.correoActualizado, true);
+    assert.equal(result.claveActualizada, false);
+    assert.equal(result.email, 'cesar.otro@empresa.com');
+    assert.match(userUpdateSql, /SET name = \$1, email = \$2, person_id = \$3/);
+    assert.doesNotMatch(userUpdateSql, /password\s*=/);
+});
+
 test('la validacion real de prenomina rechaza periodos mal formados', () => {
     const registry = createMethodRegistry({ repository: {} });
     const method = registry.resolve('Nomina', 'Prenomina', 'calcular');

@@ -82,6 +82,51 @@ test('las tablas se convierten en tarjetas en pantallas estrechas', () => {
     assert.match(ui, /labelTableCells\(overlay\)/);
 });
 
+test('el menu lateral se contrae y se expande con animacion visible', () => {
+    const css = read('css', 'style.css');
+
+    assert.match(css, /\.app-shell\s*\{[\s\S]{0,300}transition:\s*grid-template-columns 160ms/);
+    assert.doesNotMatch(css, /grid-template-columns 280ms/);
+    assert.match(css, /\.app-shell\.is-collapsed\s*\{[\s\S]{0,120}grid-template-columns:\s*76px/);
+    assert.match(css, /\.app-shell\.is-collapsed \.sidebar-toggle svg\s*\{[\s\S]{0,120}rotate\(180deg\)/);
+    assert.match(css, /max-width:\s*0;[\s\S]{0,200}opacity:\s*0/);
+    assert.match(css, /@media \(max-width: 1024px\)[\s\S]*is-collapsed \.nav-item span/);
+});
+
+test('el sidebar no muestra la marca ni el subtitulo del sistema', () => {
+    const shell = src('AppShell.jsx');
+
+    assert.doesNotMatch(shell, /sidebar-brand/);
+    assert.doesNotMatch(shell, /brand-mark/);
+    assert.doesNotMatch(shell, /Gestión de personal/);
+});
+
+test('los encabezados de gestion no muestran titulo ni subtitulo', () => {
+    const pages = [
+        'PrenominaPage.jsx',
+        'NominaPage.jsx',
+        'ReportesPage.jsx',
+        'BonosPage.jsx',
+        'OvertimePage.jsx',
+        'TiempoPage.jsx',
+        'PrestamosPage.jsx',
+        'EmployeesPage.jsx',
+        'DespidosPage.jsx',
+        'ConceptosPage.jsx'
+    ];
+
+    for (const page of pages) {
+        const source = src('pages', page);
+        assert.doesNotMatch(source, /<PageHeader\s+title=/);
+        assert.doesNotMatch(source, /<PageHeader\s+title="[^"]+"\s+subtitle=/);
+    }
+
+    assert.doesNotMatch(src('pages', 'CorreosPage.jsx'), /<PageHeader\s+title="[^"]+"\s+subtitle=/);
+
+    const components = src('components.jsx');
+    assert.match(components, /\{title && <h2>\{title\}<\/h2>\}/);
+});
+
 test('la navegacion y los tabs exponen estado accesible', () => {
     const shell = src('AppShell.jsx');
     assert.match(shell, /aria-expanded=\{!collapsed\}/);
@@ -304,11 +349,16 @@ test('la pantalla de login ya no ofrece cuentas demo', () => {
     assert.match(src('LoginPage.jsx'), /¿Eres empleado\?/);
 });
 
-test('el administrador puede corregir empleados, crear periodos y dar acceso', () => {
+test('el administrador corrige empleados y gestiona correo y acceso desde Correos', () => {
     const dialogs = src('pages', 'employeeDialogs.jsx');
-    assert.match(dialogs, /EmployeeAccessDialog/);
     assert.match(dialogs, /PayrollApi\.updateEmployee\(\{ empleadoId: employee\.id, \.\.\.data \}\)/);
-    assert.match(dialogs, /PayrollApi\.grantEmployeeAccess\(\{ empleadoId: employeeId, password \}\)/);
+    assert.match(dialogs, /if \(edit\) data\.correo = employee && employee\.correo/);
+    assert.doesNotMatch(dialogs, /EmployeeAccessDialog|grantEmployeeAccess|Correo \(opcional\)/);
+
+    const correos = src('pages', 'CorreosPage.jsx');
+    assert.match(correos, /Correo y acceso del empleado/);
+    assert.match(correos, /id="employee-access-email-form"/);
+    assert.match(correos, /PayrollApi\.saveEmployeeAccess\(\{/);
 
     const dashboard = src('DashboardPage.jsx');
     assert.match(dashboard, /id="create-period-form"/);
@@ -318,7 +368,8 @@ test('el administrador puede corregir empleados, crear periodos y dar acceso', (
     const api = read('js', 'api.js');
     assert.match(api, /operation\(1, 48, data\)/);
     assert.match(api, /request\('\/payroll\/periodos', \{[\s\S]{0,160}method: 'POST'/);
-    assert.match(api, /grantEmployeeAccess/);
+    assert.match(api, /saveEmployeeAccess/);
+    assert.doesNotMatch(api, /grantEmployeeAccess/);
 
     const routes = server('routes', 'payrollRoutes.js');
     assert.match(
@@ -329,6 +380,11 @@ test('el administrador puede corregir empleados, crear periodos y dar acceso', (
         routes,
         /router\.post\('\/api\/payroll\/empleados\/:empleadoId\/acceso', requireSession, requireWrite/
     );
+
+    const repository = server('src', 'repositories', 'PayrollRepository.js');
+    assert.match(repository, /async upsertEmployeeUser\(\{ empleadoId, passwordHash = null, correo = null \}\)/);
+    assert.match(repository, /correoActualizado/);
+    assert.match(repository, /accesoCreado/);
 });
 
 test('el ciclo de solicitud de prestamos no usa manejadores inline', () => {

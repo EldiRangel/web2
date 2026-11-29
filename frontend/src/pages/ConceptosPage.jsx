@@ -38,10 +38,7 @@ export default function ConceptosPage() {
 
     return (
         <>
-            <PageHeader
-                title="Conceptos y aportes"
-                subtitle="Catálogo que usa el motor de cálculo para percepciones y deducciones."
-            />
+            <PageHeader />
 
             {partialError && (
                 <AlertBox message="Algunos catálogos no se pudieron cargar por completo." type="warning" />

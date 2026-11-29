@@ -369,9 +369,19 @@ class PayrollRepository {
                     e.hourly_rate,
                     e.monthly_hours,
                     p.name,
-                    p.email
+                    p.email,
+                    u.id AS access_user_id,
+                    u.email AS access_email,
+                    u.active AS access_active
              FROM employees e
              INNER JOIN person p ON p.id = e.person_id
+             LEFT JOIN LATERAL (
+                 SELECT id, email, active
+                   FROM users
+                  WHERE person_id = p.id
+                  ORDER BY id
+                  LIMIT 1
+             ) u ON TRUE
              ${where}
              ${employeeOrderClause(orden, direccion)}
              LIMIT $${params.length - 1} OFFSET $${params.length}`,
@@ -390,7 +400,14 @@ class PayrollRepository {
             hourlyRate: toNumber(row.hourly_rate),
             monthlyHours: toNumber(row.monthly_hours),
             name: row.name,
-            email: row.email
+            email: row.email,
+            acceso: row.access_user_id
+                ? {
+                    userId: row.access_user_id,
+                    email: row.access_email,
+                    active: row.access_active
+                }
+                : null
         }));
 
         return {
@@ -667,13 +684,23 @@ class PayrollRepository {
 
     /**
      * Crea (o rehabilita) el usuario del portal usando la MISMA persona del
-     * empleado. Esa coincide con users.person_id y es lo que valida
-     * getEmployeeByUserId al resolver /mi-cuenta.
+     * empleado. Tambien permite actualizar el correo en la misma transaccion,
+     * de modo que person.email y users.email nunca queden descuadrados.
+     * getEmployeeByUserId valida este vinculo al resolver /mi-cuenta.
      */
-    async upsertEmployeeUser({ empleadoId, passwordHash }) {
+    async upsertEmployeeUser({ empleadoId, passwordHash = null, correo = null }) {
         const id = Number(empleadoId);
         if (!Number.isSafeInteger(id) || id <= 0) {
             throw new ValidationError('El identificador del empleado no es valido.');
+        }
+
+        const hasPassword = typeof passwordHash === 'string' && passwordHash.length > 0;
+        const cleanEmail = correo === null || correo === undefined
+            ? null
+            : String(correo).trim();
+        if (cleanEmail !== null
+            && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) || cleanEmail.length > 150)) {
+            throw new ValidationError('El correo electronico del acceso no es valido.');
         }
 
         return this._withTransaction(async client => {
@@ -691,10 +718,25 @@ class PayrollRepository {
             if (employee.status !== 'ACTIVO') {
                 throw new ConflictError('Solo se puede dar acceso a un empleado activo.');
             }
+
+            let correoActualizado = false;
+            if (cleanEmail !== null && cleanEmail !== employee.email) {
+                try {
+                    await client.query(
+                        `UPDATE person SET email = $1 WHERE id = $2`,
+                        [cleanEmail, employee.person_id]
+                    );
+                } catch (error) {
+                    if (error && error.code === '23505') {
+                        throw new ConflictError('Ya existe una persona registrada con ese correo.');
+                    }
+                    throw error;
+                }
+                employee.email = cleanEmail;
+                correoActualizado = true;
+            }
             if (!employee.email) {
-                throw new ValidationError(
-                    'El empleado no tiene correo. Actualiza su ficha antes de crear el acceso.'
-                );
+                throw new ValidationError('Indica el correo con el que entrara el empleado.');
             }
 
             const profile = (await client.query(
@@ -705,30 +747,52 @@ class PayrollRepository {
             }
 
             const existing = (await client.query(
-                `SELECT id FROM users
+                `SELECT id, person_id FROM users
                   WHERE person_id = $1 OR LOWER(email) = LOWER($2)
                   ORDER BY id
                   LIMIT 1`,
                 [employee.person_id, employee.email]
             )).rows[0];
 
+            // Un correo ya vinculado a otra persona no se puede reasignar.
+            if (existing && existing.person_id && existing.person_id !== employee.person_id) {
+                throw new ConflictError('Ese correo ya pertenece a otro usuario.');
+            }
+
             let userId;
             let accion;
+            let claveActualizada = false;
 
             if (existing) {
                 // Reutiliza el usuario (por ejemplo, uno creado por registro
                 // publico con el mismo correo) y lo vincula a la persona real.
-                await client.query(
-                    `UPDATE users
-                        SET name = $1, email = $2, password = $3,
-                            person_id = $4, active = TRUE,
-                            failed_login_attempts = 0, locked_until = NULL
-                      WHERE id = $5`,
-                    [employee.name, employee.email, passwordHash, employee.person_id, existing.id]
-                );
+                if (hasPassword) {
+                    await client.query(
+                        `UPDATE users
+                            SET name = $1, email = $2, password = $3,
+                                person_id = $4, active = TRUE,
+                                failed_login_attempts = 0, locked_until = NULL
+                          WHERE id = $5`,
+                        [employee.name, employee.email, passwordHash, employee.person_id, existing.id]
+                    );
+                    claveActualizada = true;
+                } else {
+                    await client.query(
+                        `UPDATE users
+                            SET name = $1, email = $2, person_id = $3, active = TRUE,
+                                failed_login_attempts = 0, locked_until = NULL
+                          WHERE id = $4`,
+                        [employee.name, employee.email, employee.person_id, existing.id]
+                    );
+                }
                 userId = existing.id;
                 accion = 'actualizado';
             } else {
+                if (!hasPassword) {
+                    throw new ValidationError(
+                        'Indica la contraseña para crear el acceso del empleado.'
+                    );
+                }
                 const inserted = (await client.query(
                     `INSERT INTO users (name, email, password, person_id, active)
                      VALUES ($1, $2, $3, $4, TRUE)
@@ -737,6 +801,7 @@ class PayrollRepository {
                 )).rows[0];
                 userId = inserted.id;
                 accion = 'creado';
+                claveActualizada = true;
             }
 
             await client.query(
@@ -746,7 +811,15 @@ class PayrollRepository {
                 [userId, profile.id]
             );
 
-            return { empleadoId: id, userId, email: employee.email, accion };
+            return {
+                empleadoId: id,
+                userId,
+                email: employee.email,
+                accion,
+                correoActualizado,
+                claveActualizada,
+                accesoCreado: accion === 'creado'
+            };
         });
     }
 

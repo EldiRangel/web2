@@ -195,8 +195,6 @@ export default function BonosPage() {
     return (
         <>
             <PageHeader
-                title="Bonos"
-                subtitle="Registra y aprueba ingresos variables para el periodo."
                 actions={canCreate ? (
                     <button type="button" className="btn btn-primary" data-new-bonus onClick={openDialog}>
                         <Icon name="plus" size={16} /> Nuevo bono

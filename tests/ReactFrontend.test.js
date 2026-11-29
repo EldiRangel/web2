@@ -218,7 +218,8 @@ test('las pantallas React de catalogos, calculo y reportes usan la API real', ()
     assert.match(employees, /useSearchParams/);
     assert.match(employeeDialogs, /PayrollApi\.createEmployee/);
     assert.match(employeeDialogs, /PayrollApi\.updateEmployee/);
-    assert.match(employeeDialogs, /PayrollApi\.grantEmployeeAccess/);
+    assert.doesNotMatch(employeeDialogs, /grantEmployeeAccess|EmployeeAccessDialog/);
+    assert.match(correos, /PayrollApi\.saveEmployeeAccess/);
 
     assert.match(prenomina, /PayrollApi\.getPayroll/);
     assert.match(prenomina, /PayrollApi\.calculatePayroll/);
@@ -251,7 +252,8 @@ test('las pantallas React de catalogos, calculo y reportes usan la API real', ()
     assert.match(despidos, /Api\.createDespido/);
     assert.match(reportes, /Api\.downloadPayrollReport/);
     assert.match(reportes, /Api\.downloadReceipt/);
-    assert.match(correos, /Api\.listMailOutbox/);
+    assert.doesNotMatch(correos, /listMailOutbox|outbox|Cola de correos/);
+    assert.match(correos, /Correo y acceso del empleado/);
 });
 
 test('el portal React conserva pestañas, formulario de prestamo y recibos', () => {

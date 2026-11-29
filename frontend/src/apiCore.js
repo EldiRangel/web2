@@ -312,16 +312,6 @@ export const Api = {
         const query = params.toString();
         return request(`/payroll/tiempos${query ? `?${query}` : ''}`);
     },
-    listMailOutbox({ estado = null, limite = 100, offset = 0, paginado = false } = {}) {
-        const params = new URLSearchParams();
-        if (estado) params.set('estado', estado);
-        if (limite) params.set('limite', String(limite));
-        if (offset) params.set('offset', String(offset));
-        if (paginado) params.set('paginado', 'true');
-        const query = params.toString();
-        return request(`/mail/outbox${query ? `?${query}` : ''}`);
-    },
-
     // Portal del empleado (la identidad se toma de la sesion)
     getPortalAccount() {
         return request('/portal/mi-cuenta', { _noRefresh: true });
@@ -394,10 +384,10 @@ export const PayrollApi = {
     updateEmployee(data) {
         return Api.dispatch(operation(1, 48, data));
     },
-    grantEmployeeAccess({ empleadoId, password }) {
+    saveEmployeeAccess({ empleadoId, correo = null, password = '' }) {
         return request(`/payroll/empleados/${encodeURIComponent(empleadoId)}/acceso`, {
             method: 'POST',
-            body: { password }
+            body: { correo, password }
         });
     },
 

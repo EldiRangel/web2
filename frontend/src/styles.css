@@ -1007,7 +1007,7 @@ svg {
     display: grid;
     grid-template-columns: 264px minmax(0, 1fr);
     min-height: 100vh;
-    transition: grid-template-columns 220ms ease;
+    transition: grid-template-columns 160ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 /* Sidebar contraida: el panel se amplia hacia la izquierda */
@@ -1024,13 +1024,41 @@ svg {
     padding: 4px 0 18px;
 }
 
-.app-shell.is-collapsed .sidebar-brand,
-.app-shell.is-collapsed .sidebar-brand-text,
+/* Los textos se desvanecen y se estrechan en vez de desaparecer de golpe */
+.nav-group-label,
+.nav-item span,
+.sidebar-user-text,
+.sidebar-logout {
+    max-width: 220px;
+    opacity: 1;
+    visibility: visible;
+    transform: translateX(0);
+    overflow: hidden;
+    white-space: nowrap;
+    transition:
+        max-width 160ms cubic-bezier(0.4, 0, 0.2, 1),
+        padding 160ms cubic-bezier(0.4, 0, 0.2, 1),
+        opacity 120ms ease,
+        transform 140ms ease,
+        visibility 160ms;
+}
+
 .app-shell.is-collapsed .nav-group-label,
 .app-shell.is-collapsed .nav-item span,
 .app-shell.is-collapsed .sidebar-user-text,
 .app-shell.is-collapsed .sidebar-logout {
-    display: none;
+    max-width: 0;
+    padding-left: 0;
+    padding-right: 0;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateX(-8px);
+    pointer-events: none;
+}
+
+.app-shell.is-collapsed .nav-group-label {
+    height: 0;
+    padding: 0;
 }
 
 .app-shell.is-collapsed .sidebar-head-actions {
@@ -1040,10 +1068,20 @@ svg {
 .app-shell.is-collapsed .nav-item {
     justify-content: center;
     padding: 10px;
+    gap: 0;
 }
 
 .app-shell.is-collapsed .sidebar-user {
     justify-content: center;
+    gap: 0;
+}
+
+.sidebar-toggle svg {
+    transition: transform 160ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.app-shell.is-collapsed .sidebar-toggle svg {
+    transform: rotate(180deg);
 }
 
 .sidebar {
@@ -1055,61 +1093,17 @@ svg {
     background: var(--sidebar);
     color: var(--sidebar-text);
     padding: 20px 14px 16px;
+    overflow-x: hidden;
+    transition: padding 160ms cubic-bezier(0.4, 0, 0.2, 1);
     z-index: 60;
 }
 
 .sidebar-head {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-end;
     gap: 12px;
     padding: 4px 8px 18px;
-}
-
-.sidebar-brand {
-    display: flex;
-    align-items: center;
-    gap: 11px;
-    min-width: 0;
-}
-
-.sidebar-brand .brand-mark {
-    width: 38px;
-    height: 38px;
-    border-radius: 11px;
-    background: linear-gradient(135deg, #3b82f6, #2563eb);
-    color: #fff;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 1.05rem;
-    font-weight: 800;
-    flex: 0 0 auto;
-    box-shadow: 0 8px 18px rgba(37, 99, 235, 0.3);
-}
-
-.sidebar-brand-text {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    line-height: 1.2;
-}
-
-.sidebar-brand-text strong {
-    color: #ffffff;
-    font-size: 0.96rem;
-    font-weight: 700;
-    letter-spacing: -0.01em;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.sidebar-brand-text span {
-    color: #64748b;
-    font-size: 0.65rem;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
 }
 
 .sidebar-head-actions {
@@ -1496,6 +1490,10 @@ svg {
 
 .card-body-tight {
     padding: 12px 0;
+}
+
+.card-body .page-actions {
+    margin-top: 16px;
 }
 
 .grid-2 {
@@ -3772,12 +3770,54 @@ html.portal-view {
         top: 0;
         width: 280px;
         transform: translateX(-105%);
-        transition: transform 220ms ease;
+        transition: transform 160ms cubic-bezier(0.4, 0, 0.2, 1);
+        will-change: transform;
         box-shadow: var(--shadow-lg);
     }
 
     .sidebar.is-open {
         transform: translateX(0);
+    }
+
+    /* En movil el menu siempre se despliega completo, aunque quede guardado como contraido */
+    .app-shell.is-collapsed .sidebar {
+        padding: 20px 14px 16px;
+    }
+
+    .app-shell.is-collapsed .sidebar-head {
+        justify-content: flex-end;
+        padding: 4px 8px 18px;
+    }
+
+    .app-shell.is-collapsed .nav-group-label,
+    .app-shell.is-collapsed .nav-item span,
+    .app-shell.is-collapsed .sidebar-user-text,
+    .app-shell.is-collapsed .sidebar-logout {
+        max-width: 220px;
+        opacity: 1;
+        visibility: visible;
+        transform: none;
+        pointer-events: auto;
+    }
+
+    .app-shell.is-collapsed .nav-group-label {
+        height: auto;
+        padding: 0 12px 8px;
+    }
+
+    .app-shell.is-collapsed .sidebar-logout {
+        padding: 6px;
+    }
+
+    .app-shell.is-collapsed .nav-item {
+        justify-content: flex-start;
+        padding: 9px 12px;
+        gap: 11px;
+    }
+
+    .app-shell.is-collapsed .sidebar-user {
+        justify-content: flex-start;
+        gap: 10px;
     }
 
     .sidebar-close {

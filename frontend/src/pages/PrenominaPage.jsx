@@ -181,8 +181,6 @@ export default function PrenominaPage() {
     return (
         <>
             <PageHeader
-                title="Prenomina"
-                subtitle="Calcula percepciones, deducciones de ley y neto por empleado."
                 actions={actions}
             />
 

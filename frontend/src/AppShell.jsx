@@ -231,13 +231,6 @@ export default function AppShell() {
         <div className={`app-shell ${collapsed ? 'is-collapsed' : ''}`}>
             <aside className={`sidebar ${mobileOpen ? 'is-open' : ''}`} id="sidebar" aria-label="Navegación principal">
                 <div className="sidebar-head">
-                    <Link className="sidebar-brand" to="/">
-                        <span className="brand-mark">N</span>
-                        <span className="sidebar-brand-text">
-                            <strong>Sistema de Nómina</strong>
-                            <span>Gestión de personal</span>
-                        </span>
-                    </Link>
                     <div className="sidebar-head-actions">
                         <button
                             type="button"

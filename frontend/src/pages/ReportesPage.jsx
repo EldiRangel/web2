@@ -81,10 +81,7 @@ export default function ReportesPage() {
 
     return (
         <>
-            <PageHeader
-                title="Reportes PDF"
-                subtitle="Descarga el reporte de nómina o los recibos de pago individuales."
-            />
+            <PageHeader />
 
             <div className="card">
                 <Toolbar>
