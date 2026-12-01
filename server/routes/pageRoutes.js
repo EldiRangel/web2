@@ -29,6 +29,7 @@ const MANAGEMENT_PATHS = [
     '/correos'
 ];
 
+
 function reactIndexAvailable() {
     return fs.existsSync(REACT_INDEX);
 }
@@ -38,14 +39,7 @@ function sendReactIndex(res) {
     return res.status(503).send('El frontend React no está compilado. Ejecuta npm run build:react.');
 }
 
-/**
- * Rutas HTML del frontend React.
- *
- * El servidor conserva el control de acceso: las paginas privadas solo se
- * entregan con sesion revalidada contra PostgreSQL. Los usuarios del portal
- * del empleado se envian a una vista movil propia; el personal administrativo
- * conserva el panel completo.
- */
+// Revalida la identidad del usuario
 async function resolvePageUser(req, res) {
     const sessionUser = Session.GetSession(req);
     if (!sessionUser) return null;
@@ -76,6 +70,7 @@ function landingPath(user) {
 function createPageRoutes() {
     const router = express.Router();
 
+    // Pagina del panel de gestion
     async function managementPage(req, res) {
         const user = await resolvePageUser(req, res);
         if (user === undefined) return serviceUnavailable(res);
@@ -86,6 +81,7 @@ function createPageRoutes() {
 
     router.get(MANAGEMENT_PATHS, managementPage);
 
+    // Pagina del portal del empleado
     async function employeePortalPage(req, res) {
         const user = await resolvePageUser(req, res);
         if (user === undefined) return serviceUnavailable(res);
@@ -95,6 +91,7 @@ function createPageRoutes() {
 
     router.get(['/mi-cuenta', '/mi-cuenta.html'], employeePortalPage);
 
+    // Pagina de login: redirige si ya hay sesion
     router.get(['/login', '/login.html'], async (req, res) => {
         const user = await resolvePageUser(req, res);
         if (user === undefined) return serviceUnavailable(res);

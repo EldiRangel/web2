@@ -12,6 +12,7 @@ class SecurityRepository {
         this.db = db;
     }
 
+    // Ejecuta una consulta y envuelve errores de base de datos
     async _query(sql, params) {
         try {
             return await this.db.query(sql, params);
@@ -21,6 +22,7 @@ class SecurityRepository {
         }
     }
 
+    // Obtiene el contexto de seguridad del usuario
     async getUserSecurityContext(userId) {
         const id = normalizePositiveInteger(userId, 'userId');
         const result = await this._query(
@@ -40,6 +42,7 @@ class SecurityRepository {
         return result.rows[0] || null;
     }
 
+    // Consulta los perfiles activos del usuario
     async getActiveProfilesByUserId(userId) {
         const id = normalizePositiveInteger(userId, 'userId');
         const result = await this._query(
@@ -58,6 +61,7 @@ class SecurityRepository {
         return result.rows;
     }
 
+    // Busca una operacion y su estado activo
     async getOperation(subsystemId, classId, methodId) {
         const sId = normalizePositiveInteger(subsystemId, 'subsystemId');
         const cId = normalizePositiveInteger(classId, 'classId');
@@ -83,6 +87,7 @@ class SecurityRepository {
         return result.rows[0] || null;
     }
 
+    // Consulta permisos de metodo vigentes del usuario
     async getMethodPermissionsForUser(userId, subsystemId, classId, methodId) {
         const uId = normalizePositiveInteger(userId, 'userId');
         const sId = normalizePositiveInteger(subsystemId, 'subsystemId');
@@ -109,6 +114,7 @@ class SecurityRepository {
         return result.rows;
     }
 
+    // Consulta todos los permisos de metodo del usuario
     async getAllMethodPermissionsForUser(userId) {
         const uId = normalizePositiveInteger(userId, 'userId');
         const result = await this._query(
@@ -138,6 +144,7 @@ class SecurityRepository {
         return result.rows;
     }
 
+    // Consulta permisos de opcion de un subsistema
     async getOptionPermissionsForUser(userId, subsystemId) {
         const uId = normalizePositiveInteger(userId, 'userId');
         const sId = normalizePositiveInteger(subsystemId, 'subsystemId');
@@ -164,6 +171,7 @@ class SecurityRepository {
         return result.rows;
     }
 
+    // Consulta todos los permisos de opcion del usuario
     async getAllOptionPermissionsForUser(userId) {
         const uId = normalizePositiveInteger(userId, 'userId');
         const result = await this._query(
@@ -190,10 +198,7 @@ class SecurityRepository {
         return result.rows;
     }
 
-    /**
-     * Operaciones de administracion para codigo de confianza (scripts o un
-     * futuro panel administrativo). No estan expuestas por HTTP.
-     */
+    // Crea o actualiza un permiso de metodo
     async upsertMethodPermission({ subsystemId, classId, methodId, profileId, allowed }) {
         const params = [
             normalizePositiveInteger(subsystemId, 'subsystemId'),
@@ -216,6 +221,7 @@ class SecurityRepository {
         return result.rows[0];
     }
 
+    // Crea o actualiza un permiso de opcion
     async upsertOptionPermission({ subsystemId, optionId, profileId, allowed }) {
         const params = [
             normalizePositiveInteger(subsystemId, 'subsystemId'),
@@ -237,6 +243,7 @@ class SecurityRepository {
         return result.rows[0];
     }
 
+    // Elimina un permiso de metodo
     async deleteMethodPermission({ subsystemId, classId, methodId, profileId }) {
         const result = await this._query(
             `DELETE FROM permission_method
@@ -255,6 +262,7 @@ class SecurityRepository {
         return result.rowCount > 0;
     }
 
+    // Elimina un permiso de opcion
     async deleteOptionPermission({ subsystemId, optionId, profileId }) {
         const result = await this._query(
             `DELETE FROM permission_option

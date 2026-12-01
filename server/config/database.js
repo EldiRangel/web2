@@ -2,9 +2,10 @@
 require('dotenv').config();
 
 if (!process.env.DB_PASSWORD) {
-    throw new Error('DB_PASSWORD es obligatorio. Copia .env.example a .env y completalo.');
+    throw new Error('DB_PASSWORD es obligatorio. Definelo en el archivo .env.');
 }
 
+// Crea el pool con los datos del archivo .env
 const pool = new Pool({
     host:     process.env.DB_HOST     || 'localhost',
     port:     parseInt(process.env.DB_PORT || '5432', 10),
@@ -13,10 +14,10 @@ const pool = new Pool({
     database: process.env.DB_NAME     || 'login_session_db'
 });
 
+// Registra errores inesperados del pool
 pool.on('error', (err) => {
     console.error('[PostgreSQL] Error inesperado en el pool:', err);
 });
 
 module.exports = pool;
-//el database s se encarga de configurar la conexion a la d utilizando la libreria pg
-// y cargando las las variasbles de el archivo.env
+

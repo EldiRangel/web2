@@ -7,14 +7,12 @@ class NominaDefinitiva {
         this.repository = repository;
     }
 
+    // Devuelve el estado de la nomina
     async consultar({ periodo }) {
         return this.repository.getNominaStatus(periodo);
     }
 
-    /**
-     * Cerrar es una operacion con estado: exige una prenomina calculada y
-     * solo puede ejecutarse una vez por periodo.
-     */
+    // Cierra la nomina del periodo
     async cerrar({ periodo }, context = {}) {
         return this.repository.closeNomina(
             periodo,

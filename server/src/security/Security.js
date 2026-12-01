@@ -27,51 +27,33 @@ function isPlainObject(value) {
     return prototype === Object.prototype || prototype === null;
 }
 
-/**
- * Motor de autorizacion del sistema.
- *
- * Politica de multiples perfiles:
- *   - Denegacion por defecto: sin una concesion explicita no se autoriza.
- *   - Denegacion prevalente: si cualquier perfil activo del usuario tiene
- *     allowed = false para la combinacion, la operacion se rechaza aunque
- *     otro perfil la conceda.
- *   - Basta una concesion explicita (allowed = true) de un perfil activo
- *     para autorizar, siempre que no exista una denegacion explicita.
- *   - La ausencia de fila no concede ni deniega: simplemente no suma.
- *
- * Vigencia de los mapas:
- *   - Los mapas son una vista en memoria que se actualiza en cada ejecucion.
- *   - La decision de autorizacion SIEMPRE se toma con los datos leidos de
- *     PostgreSQL en esa misma solicitud, por lo que una revocacion se aplica
- *     de inmediato aunque el mapa tuviera un valor anterior.
- */
-class Security {
+class Security { 
     constructor({ repository = new SecurityRepository(), methodRegistry = null } = {}) {
         this.repository = repository;
         this.methodRegistry = methodRegistry;
         this.permissionMethodMap = new PermissionMethodMap();
         this.permissionOptionMap = new PermissionOptionMap();
     }
-
+//Verifica si un permiso de método está configurado.
     getPermissionMethod(key) {
         if (!isValidPermissionMethodKey(key)) {
             return false;
         }
         return this.permissionMethodMap.get(key) === true;
     }
-
+//Verifica si un permiso de opción está configurado.
     getPermissionOption(key) {
         if (!isValidPermissionOptionKey(key)) {
             return false;
         }
         return this.permissionOptionMap.get(key) === true;
     }
-
+//Agrega un permiso de método al mapa.
     addPermissionMethod(key, value) {
         this.permissionMethodMap.add(key, value);
         return this;
     }
-
+//Agrega un permiso de opción al mapa.
     addPermissionOption(key, value) {
         this.permissionOptionMap.add(key, value);
         return this;
@@ -86,12 +68,8 @@ class Security {
         this.permissionOptionMap.set(key, value);
         return this;
     }
-
-    /**
-     * Recarga todos los permisos vigentes de un usuario. Se puede invocar
-     * despues de un cambio administrativo, aunque execMethod no depende de
-     * esta llamada porque revalida contra PostgreSQL.
-     */
+//Refresca los permisos de un usuario en función de sus perfiles activos.
+//Recupera los permisos de métodos y opciones desde la base de datos.
     async refreshUserPermissions(userId) {
         const id = normalizePositiveInteger(userId, 'userId');
         const user = await this.repository.getUserSecurityContext(id);
@@ -150,13 +128,9 @@ class Security {
             optionPermissions: optionCount
         };
     }
-
-    /**
-     * Valida, autoriza y ejecuta una operacion de negocio.
-     *
-     * `context` lo construye el servidor a partir de la sesion de Express
-     * Session. El cliente no puede aportar un userId o un perfil confiable.
-     */
+//Valida si un usuario tiene permiso para ejecutar una operación.
+//Resuelve y ejecuta el manejador asociado a la operación.
+ 
     async execMethod(json, context) {
         const request = this._validateRequest(json);
         const userId = this._validateContext(context);
@@ -220,7 +194,7 @@ class Security {
 
         return handler.execute(params, executionContext);
     }
-
+//Valida que el JSON de la solicitud tenga el formato correcto.
     _validateRequest(json) {
         if (!isPlainObject(json)) {
             throw new ValidationError('La solicitud debe ser un objeto JSON.');
@@ -237,7 +211,7 @@ class Security {
             params: json.params || {}
         };
     }
-
+    //Valida que el contexto del usuario sea válido.
     _validateContext(context) {
         if (!isPlainObject(context)) {
             throw new UnauthorizedError();
@@ -251,7 +225,7 @@ class Security {
             throw new UnauthorizedError('La sesion no contiene un usuario valido.');
         }
     }
-
+//Verifica que un usuario esté activo.
     _assertActiveUser(user) {
         if (!user) {
             throw new UnauthorizedError('La sesion ya no corresponde a un usuario valido.');
@@ -265,7 +239,7 @@ class Security {
             throw new ForbiddenError('La persona asociada al usuario no esta activa.');
         }
     }
-
+//Recupera los perfiles activos de un usuario.
     async _getActiveProfiles(userId) {
         const rows = await this.repository.getActiveProfilesByUserId(userId);
         const unique = new Map();
@@ -290,7 +264,7 @@ class Security {
 
         return profiles;
     }
-
+//Recupera los detalles de una operación desde la base de datos.
     async _getOperation({ subsystemId, classId, methodId }) {
         const operation = await this.repository.getOperation(subsystemId, classId, methodId);
 
@@ -316,7 +290,7 @@ class Security {
 
         return operation;
     }
-
+//Aplica los permisos de los perfiles del usuario a una operación.
     _applyMethodPermissions(profiles, request, rows) {
         const profileIds = new Set(profiles.map(profile => profile.id));
         const decisions = new Map();
@@ -329,8 +303,7 @@ class Security {
 
             const allowed = validatePermissionValue(row.allowed);
             if (decisions.has(profileId)) {
-                // Ante filas contradictorias (no deberian existir por la PK),
-                // la denegacion prevalece.
+         
                 decisions.set(profileId, decisions.get(profileId) && allowed);
             } else {
                 decisions.set(profileId, allowed);
@@ -348,15 +321,14 @@ class Security {
             if (decisions.has(profileId)) {
                 this.permissionMethodMap.set(key, decisions.get(profileId));
             } else {
-                // Limpia cualquier valor previo: no debe sobrevivir una
-                // concesion que ya no existe en PostgreSQL.
+             
                 this.permissionMethodMap.delete(key);
             }
         }
 
         return decisions;
     }
-
+//Resuelve el manejador asociado a una operación.
     _resolveHandler(operation) {
         if (!this.methodRegistry || typeof this.methodRegistry.resolve !== 'function') {
             throw new NotFoundError('La operacion no esta registrada en el servidor.');

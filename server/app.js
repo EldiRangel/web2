@@ -1,11 +1,12 @@
-﻿require('dotenv').config();
+﻿//carga las dependencias para configurar el servidor
+require('dotenv').config();
 const express = require('express');
 const path = require('path');
-const helmet = require('helmet');
+const helmet = require('helmet'); //seguridad
 const cors = require('cors');
 const rateLimit = require('express-rate-limit');
 const cookieParser = require('cookie-parser');
-const crypto = require('crypto');
+const crypto = require('crypto'); //seguridad
 const os = require('os');
 
 const sessionMiddleware = require('./config/session');
@@ -25,7 +26,7 @@ const PORT = process.env.PORT || 3000;
 const REACT_DIST = path.join(__dirname, '..', 'frontend', 'dist');
 const isProduction = process.env.NODE_ENV === 'production';
 
-// Rate limit: login y endpoints sensibles (max 10 peticiones por minuto por IP)
+// Rate limit 
 const authLimiter = rateLimit({
     windowMs: 60 * 1000,
     max: 10,
@@ -34,7 +35,7 @@ const authLimiter = rateLimit({
     message: { success: false, message: 'Demasiados intentos. Intenta de nuevo en un minuto.' }
 });
 
-// Rate limit: API general (max 100 peticiones por minuto por IP)
+// Rate limit
 const apiLimiter = rateLimit({
     windowMs: 60 * 1000,
     max: 100,
@@ -42,7 +43,7 @@ const apiLimiter = rateLimit({
     legacyHeaders: false
 });
 
-// CSRF: valida token en sesion para metodos que cambian estado (excepto rutas publicas de auth)
+// CSRF (falsificacion de solicitudes entre sitios)
 function csrfProtection(req, res, next) {
     if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
         return next();
@@ -69,9 +70,9 @@ function csrfProtection(req, res, next) {
     next();
 }
 
+// Genera el token CSRF 
 function generateCsrfToken(req, res, next) {
-    // No crear sesiones PostgreSQL para visitantes anonimos: solo se genera
-    // el token al consultar /api o cuando ya existe una sesion autenticada.
+ 
     if (req.session && (req.session.user || req.path === '/api')) {
         if (!req.session.csrfToken) {
             req.session.csrfToken = crypto.randomBytes(32).toString('hex');
@@ -82,6 +83,7 @@ function generateCsrfToken(req, res, next) {
     next();
 }
 
+// Comprueba si el origen de la peticion esta permitido
 function corsAllowance(req) {
     const configured = corsOrigins();
     const origin = req.headers.origin;
@@ -96,11 +98,11 @@ function corsAllowance(req) {
     }
 }
 
+// Crea y configura la aplicacion Express
 async function createApp() {
     const app = express();
 
-    // Detras de reverse proxy se configura expresamente; expuesto a la LAN,
-    // confiar en X-Forwarded-For permitiria evadir el rate limiting.
+    
     app.set('trust proxy', trustProxy());
 
     // Seguridad de cabeceras (Helmet)
@@ -122,9 +124,6 @@ async function createApp() {
         referrerPolicy: { policy: 'strict-origin-when-cross-origin' }
     }));
 
-    // CORS con credenciales
-    // Esta version de `cors` no pasa `req` al callback de origin, asi que la
-    // decision se toma antes y solo los origenes permitidos llegan al middleware.
     app.use((req, res, next) => {
         if (req.headers.origin && !corsAllowance(req)) {
             return res.status(403).json({ success: false, message: 'Origen no permitido.' });
@@ -132,6 +131,7 @@ async function createApp() {
         return next();
     });
 
+//Configuracion de Middleware
     app.use(cors({
         origin: true,
         credentials: true,
@@ -143,7 +143,6 @@ async function createApp() {
     app.use(express.urlencoded({ extended: true }));
     app.use(cookieParser());
 
-    // Cabeceras anti-cache para rutas de API
     app.use((req, res, next) => {
         if (req.path.startsWith('/api')) {
             res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
@@ -152,30 +151,22 @@ async function createApp() {
         next();
     });
 
-    // Sesion de Express. Debe ejecutarse antes de las paginas y del API.
     app.use(sessionMiddleware);
-
-    // Generar/injectar token CSRF en sesion
+ 
     app.use(generateCsrfToken);
 
-    // Proteccion CSRF para mutaciones
     app.use(csrfProtection);
 
-    // Rate limit general en API
     app.use('/api', apiLimiter);
 
-    // Rate limit mas estricto en login/registro
     app.use('/api/auth/login', authLimiter);
     app.use('/api/auth/register', authLimiter);
 
-    // Assets compilados por Vite. El HTML se entrega desde pageRoutes para
-    // conservar la validación de sesión y el redireccionamiento por perfil.
     app.use('/assets', express.static(path.join(REACT_DIST, 'assets'), {
         immutable: true,
         maxAge: '1y'
     }));
 
-    // Paginas del frontend React (protegidas según la sesión).
     app.use(createPageRoutes());
 
     // API
@@ -188,10 +179,11 @@ async function createApp() {
         });
     });
 
+    // Rutas de autenticacion
     app.use('/api', authRoutes);
     app.use(payrollRoutes);
 
-    // Unico endpoint para operaciones de negocio.
+    // Unico endpoint 
     app.use('/api', createDispatcherRouter({ security }));
 
     app.use((req, res) => {
@@ -225,15 +217,15 @@ function primaryAddress() {
     return lan || unique[0] || 'localhost';
 }
 
+// Valida la configuracion e inicia el servidor
 async function start() {
     if (isProduction) validateProductionConfig();
 
     const app = await createApp();
 
-    // 0.0.0.0 permite entrar desde otros dispositivos de la misma red.
+   
     return app.listen(PORT, '0.0.0.0', () => {
-        // Una sola URL para todos: el servidor redirige a `/mi-cuenta` cuando
-        // el perfil es exclusivamente de empleado y al panel en los demas casos.
+        
         console.log(`Sistema de Nomina: http://${primaryAddress()}:${PORT}/`);
     });
 }
@@ -246,6 +238,5 @@ if (require.main === module) {
 }
 
 module.exports = {
-    createApp,
     start
 };

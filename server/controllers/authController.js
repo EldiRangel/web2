@@ -8,9 +8,7 @@ const REFRESH_TTL = process.env.JWT_REFRESH_TTL || '7d';
 
 const authController = {
 
-    // ------------------------------------------------------------------
-    // Perfiles
-    // ------------------------------------------------------------------
+    // Devuelve los perfiles disponibles
     async listProfiles(req, res) {
         try {
             const result = await Session.ListProfiles();
@@ -24,13 +22,10 @@ const authController = {
         }
     },
 
-    // ------------------------------------------------------------------
-    // Registro
-    // ------------------------------------------------------------------
+    // Registra al usuario sin permitir perfiles de gestion
     async register(req, res) {
         try {
-            // El perfil siempre lo decide el servidor: el cuerpo no puede
-            // solicitar admin/editor/viewer durante el registro publico.
+          
             const { name, email, password, profiles, autoLogin } = req.body || {};
 
             if (requestsPrivilegedProfile(profiles)) {
@@ -71,9 +66,7 @@ const authController = {
         }
     },
 
-    // ------------------------------------------------------------------
-    // Login con JWT + bloqueo por intentos fallidos
-    // ------------------------------------------------------------------
+    // Autentica al usuario y emite los tokens
     async login(req, res) {
         const pool = require('../config/database');
 
@@ -125,7 +118,7 @@ const authController = {
                 });
             }
 
-            // 3. Exito: resetear intentos fallidos y generar tokens
+            // 3. resetear intentos fallidos y generar tokens
             await Session.ResetFailedAttempts(pool, auth.user.UserID);
 
             const sessionObject = {
@@ -142,7 +135,7 @@ const authController = {
                 res.set('X-CSRF-Token', newCsrfToken);
             }
 
-            // Access token (corta duracion)
+            // Access token 
             const accessToken = jwt.sign(
                 {
                     sub: String(auth.user.UserID),
@@ -153,7 +146,7 @@ const authController = {
                 { algorithm: 'HS256', expiresIn: ACCESS_TTL }
             );
 
-            // Refresh token (larga duracion, guardado en BD y cookie HttpOnly)
+            // Refresh token 
             const refreshToken = jwt.sign(
                 {
                     sub: String(auth.user.UserID),
@@ -190,10 +183,7 @@ const authController = {
             });
         }
     },
-
-    // ------------------------------------------------------------------
-    // Refresh token: obtener nuevo access token
-    // ------------------------------------------------------------------
+    // Rota el refresh token y emite un access token
     async refreshToken(req, res) {
         const pool = require('../config/database');
 
@@ -302,9 +292,7 @@ const authController = {
         }
     },
 
-    // ------------------------------------------------------------------
-    // Sesion actual (Express session)
-    // ------------------------------------------------------------------
+    // Devuelve la sesion Express activa
     getSession(req, res) {
         const data = Session.GetSession(req);
         if (!data) {
@@ -316,9 +304,8 @@ const authController = {
         return res.json({ success: true, session: data });
     },
 
-    // ------------------------------------------------------------------
-    // Logout: cerrar sesion Express y revocar refresh token
-    // ------------------------------------------------------------------
+
+    // Cierra la sesion y revoca el refresh token
     async logout(req, res) {
         const pool = require('../config/database');
 
@@ -352,7 +339,7 @@ const authController = {
         }
     },
 
-    // ------------------------------------------------------------------
+    // Confirma el acceso a una ruta privada
     protectedRoute(req, res) {
         return res.json({
             success: true,

@@ -1,4 +1,5 @@
-﻿const bcrypt    = require('bcrypt');
+﻿// Gestiona registro, autenticacion, sesiones y tokens de actualizacion
+const bcrypt    = require('bcrypt');
 const userModel = require('../models/userModel');
 const crypto    = require('crypto');
 const { resolveRegistrationProfiles } = require('../src/security/RegistrationPolicy');
@@ -8,6 +9,7 @@ const LOCKOUT_MINUTES     = 15;
 
 const Session = {
 
+    // Lista los perfiles activos
     async ListProfiles() {
         const rows = await userModel.listProfiles();
         return {
@@ -21,6 +23,7 @@ const Session = {
     },
 
  
+    // Valida y crea un usuario con su perfil por defecto
     async Register({ name, email, password }) {
         if (!name || !email || !password) {
             return { success: false, message: 'Nombre, email y contrasena son obligatorios' };
@@ -80,6 +83,7 @@ const Session = {
         };
     },
 
+    // Compara credenciales y devuelve el usuario con perfiles
     async Authenticate(userName, password) {
         if (!userName || !password) {
             return { success: false, message: 'Usuario y contrasena son obligatorios' };
@@ -111,6 +115,7 @@ const Session = {
         };
     },
 
+    // Regenera la sesion y guarda el usuario con token CSRF
     CreateSession(req, sessionObject) {
         return new Promise((resolve, reject) => {
             req.session.regenerate((err) => {
@@ -133,6 +138,7 @@ const Session = {
         });
     },
 
+    // Destruye la sesion y limpia la cookie
     CloseSession(req, res) {
         return new Promise((resolve, reject) => {
             if (!req.session) {
@@ -146,6 +152,7 @@ const Session = {
         });
     },
 
+    // Devuelve los datos de la sesion activa
     GetSession(req) {
         if (!req.session || !req.session.user) return null;
         const { UserID, Name, Profile } = req.session.user;
@@ -159,14 +166,17 @@ const Session = {
     // ------------------------------------------------------------------
     // Usuario (auxiliares para JWT y bloqueo)
     // ------------------------------------------------------------------
+    // Busca un usuario por correo
     async FindUserByEmail(email) {
         return userModel.findByEmail(email);
     },
 
+    // Busca un usuario por identificador
     async FindUserById(pool, id) {
         return userModel.findById(id);
     },
 
+    // Obtiene los perfiles activos del usuario
     async GetProfilesByUserId(userId) {
         return userModel.getProfilesByUserId(userId);
     },
@@ -174,6 +184,7 @@ const Session = {
     // ------------------------------------------------------------------
     // Bloqueo por intentos fallidos
     // ------------------------------------------------------------------
+    // Comprueba si el usuario sigue bloqueado
     async IsUserLocked(pool, userId) {
         const row = await pool.query(
             `SELECT locked_until FROM users WHERE id = $1`,
@@ -184,6 +195,7 @@ const Session = {
         return lockedUntil && new Date(lockedUntil) > new Date();
     },
 
+    // Registra cada intento de login
     async RecordLoginAttempt(pool, email, ip, success) {
         try {
             await pool.query(
@@ -195,6 +207,7 @@ const Session = {
         }
     },
 
+    // Cuenta fallos y bloquea al superar el limite
     async IncrementFailedAttempts(pool, userId) {
         // Reiniciar un bloqueo ya vencido antes de contar el intento actual.
         await pool.query(
@@ -221,6 +234,7 @@ const Session = {
         );
     },
 
+    // Limpia fallos y bloqueo tras un login correcto
     async ResetFailedAttempts(pool, userId) {
         await pool.query(
             `UPDATE users SET failed_login_attempts = 0, locked_until = NULL WHERE id = $1`,
@@ -231,6 +245,7 @@ const Session = {
     // ------------------------------------------------------------------
     // Refresh tokens JWT
     // ------------------------------------------------------------------
+    // Guarda el refresh token con su caducidad
     async SaveRefreshToken(pool, userId, token, ttl) {
         const ms = this._parseTtlMs(ttl) || 7 * 24 * 60 * 60 * 1000;
         const expiresAt = new Date(Date.now() + ms);
@@ -240,6 +255,7 @@ const Session = {
         );
     },
 
+    // Busca un refresh token en base de datos
     async FindRefreshToken(pool, token) {
         const result = await pool.query(
             `SELECT id, user_id, token, expires_at, revoked FROM refresh_tokens WHERE token = $1`,
@@ -248,6 +264,7 @@ const Session = {
         return result.rows[0] || null;
     },
 
+    // Revoca un refresh token
     async RevokeRefreshToken(pool, token) {
         await pool.query(
             `UPDATE refresh_tokens SET revoked = TRUE WHERE token = $1`,
@@ -255,13 +272,7 @@ const Session = {
         );
     },
 
-    async RevokeAllRefreshTokens(pool, userId) {
-        await pool.query(
-            `UPDATE refresh_tokens SET revoked = TRUE WHERE user_id = $1 AND revoked = FALSE`,
-            [userId]
-        );
-    },
-
+    // Convierte un TTL en minutos, horas o dias a milisegundos
     _parseTtlMs(ttl) {
         if (!ttl) return null;
         const match = String(ttl).match(/^(\d+)(m|h|d)$/);
@@ -272,16 +283,7 @@ const Session = {
         if (unit === 'h') return value * 60 * 60 * 1000;
         if (unit === 'd') return value * 24 * 60 * 60 * 1000;
         return null;
-    },
-
-    async RevokeUserSessions(pool, userId) {
-        // connect-pg-simple guarda el objeto de sesion en `sess` (JSONB).
-        await pool.query(
-            `DELETE FROM session WHERE sess->'user'->>'UserID' = $1`,
-            [String(userId)]
-        );
     }
-
 };
 
 module.exports = Session;

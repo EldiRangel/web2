@@ -33,8 +33,8 @@ test('el frontend React declara Vite, React Router y estilos compartidos', () =>
     assert.match(main, /createRoot/);
     assert.match(main, /<App\s*\/>/);
 
-    const api = read('frontend', 'src', 'api.js');
-    const ui = read('frontend', 'src', 'ui.jsx');
+    const api = read('frontend', 'src', 'infrastructure', 'api.js');
+    const ui = read('frontend', 'src', 'presentation', 'ui.jsx');
     assert.match(api, /from '\.\/apiCore\.js'/);
     assert.match(ui, /from '\.\/uiCore\.js'/);
 });
@@ -49,7 +49,7 @@ test('el entry de Vite usa un root local y no depende de CDN', () => {
 });
 
 test('el router React protege el panel y conserva /login', () => {
-    const app = read('frontend', 'src', 'App.jsx');
+    const app = read('frontend', 'src', 'app', 'App.jsx');
 
     assert.match(app, /BrowserRouter/);
     assert.match(app, /<Route path="\/login" element=\{<LoginPage \/>\}/);
@@ -58,7 +58,7 @@ test('el router React protege el panel y conserva /login', () => {
     assert.match(app, /RequireSession/);
     assert.match(app, /<Navigate to="\/" replace \/>/);
 
-    const session = read('frontend', 'src', 'session.jsx');
+    const session = read('frontend', 'src', 'infrastructure', 'session.jsx');
     assert.match(session, /SessionProvider/);
     assert.match(session, /Api\.getSession\(\)/);
     assert.match(session, /initCsrfToken\(\)/);
@@ -68,8 +68,8 @@ test('el router React protege el panel y conserva /login', () => {
 });
 
 test('el shell React replica sidebar, topbar y navegacion movil', () => {
-    const shell = read('frontend', 'src', 'AppShell.jsx');
-    const nav = read('frontend', 'src', 'navigation.js');
+    const shell = read('frontend', 'src', 'app', 'AppShell.jsx');
+    const nav = read('frontend', 'src', 'app', 'navigation.js');
 
     assert.match(shell, /className=\{`sidebar/);
     assert.match(shell, /className="topbar"/);
@@ -87,7 +87,7 @@ test('el shell React replica sidebar, topbar y navegacion movil', () => {
 });
 
 test('el panel React conserva periodo, flujo, aprobaciones y reporte', () => {
-    const dashboard = read('frontend', 'src', 'DashboardPage.jsx');
+    const dashboard = read('frontend', 'src', 'presentation', 'DashboardPage.jsx');
 
     assert.match(dashboard, /id="dashboard-period"/);
     assert.match(dashboard, /PayrollApi\.getNominalStatus/);
@@ -101,7 +101,7 @@ test('el panel React conserva periodo, flujo, aprobaciones y reporte', () => {
 });
 
 test('el login React usa la API real y prepara el CSRF', () => {
-    const login = read('frontend', 'src', 'LoginPage.jsx');
+    const login = read('frontend', 'src', 'presentation', 'LoginPage.jsx');
 
     assert.match(login, /Api\.login\(/);
     assert.match(login, /initCsrfToken\(\)/);
@@ -114,7 +114,7 @@ test('el login React usa la API real y prepara el CSRF', () => {
 });
 
 test('la capa API resincroniza el CSRF y reintenta una mutacion', () => {
-    const api = read('frontend', 'src', 'apiCore.js');
+    const api = read('frontend', 'src', 'infrastructure', 'apiCore.js');
 
     assert.match(api, /async function request\(path, options = \{\}, _retry = false, _csrfRetry = false\)/);
     assert.match(api, /const \{ _noAuth, _noRefresh, \.\.\.fetchOptions \} = options;/);
@@ -128,9 +128,9 @@ test('la capa API resincroniza el CSRF y reintenta una mutacion', () => {
 });
 
 test('ya no existe la opcion de recuperar contraseña', () => {
-    const app = read('frontend', 'src', 'App.jsx');
-    const login = read('frontend', 'src', 'LoginPage.jsx');
-    const api = read('frontend', 'src', 'apiCore.js');
+    const app = read('frontend', 'src', 'app', 'App.jsx');
+    const login = read('frontend', 'src', 'presentation', 'LoginPage.jsx');
+    const api = read('frontend', 'src', 'infrastructure', 'apiCore.js');
     const authRoutes = read('server', 'routes', 'authRoutes.js');
     const pages = read('server', 'routes', 'pageRoutes.js');
 
@@ -178,7 +178,7 @@ test('ningun modulo React depende de la carpeta client', () => {
 });
 
 test('React cubre todas las pantallas de gestion y el portal del empleado', () => {
-    const app = read('frontend', 'src', 'App.jsx');
+    const app = read('frontend', 'src', 'app', 'App.jsx');
     const routes = read('server', 'routes', 'pageRoutes.js');
 
     [
@@ -205,14 +205,14 @@ test('React cubre todas las pantallas de gestion y el portal del empleado', () =
 });
 
 test('las pantallas React de catalogos, calculo y reportes usan la API real', () => {
-    const employees = read('frontend', 'src', 'pages', 'EmployeesPage.jsx');
-    const employeeDialogs = read('frontend', 'src', 'pages', 'employeeDialogs.jsx');
-    const prenomina = read('frontend', 'src', 'pages', 'PrenominaPage.jsx');
-    const nomina = read('frontend', 'src', 'pages', 'NominaPage.jsx');
-    const conceptos = read('frontend', 'src', 'pages', 'ConceptosPage.jsx');
-    const despidos = read('frontend', 'src', 'pages', 'DespidosPage.jsx');
-    const reportes = read('frontend', 'src', 'pages', 'ReportesPage.jsx');
-    const correos = read('frontend', 'src', 'pages', 'CorreosPage.jsx');
+    const employees = read('frontend', 'src', 'presentation', 'pages', 'EmployeesPage.jsx');
+    const employeeDialogs = read('frontend', 'src', 'presentation', 'pages', 'employeeDialogs.jsx');
+    const prenomina = read('frontend', 'src', 'presentation', 'pages', 'PrenominaPage.jsx');
+    const nomina = read('frontend', 'src', 'presentation', 'pages', 'NominaPage.jsx');
+    const conceptos = read('frontend', 'src', 'presentation', 'pages', 'ConceptosPage.jsx');
+    const despidos = read('frontend', 'src', 'presentation', 'pages', 'DespidosPage.jsx');
+    const reportes = read('frontend', 'src', 'presentation', 'pages', 'ReportesPage.jsx');
+    const correos = read('frontend', 'src', 'presentation', 'pages', 'CorreosPage.jsx');
 
     assert.match(employees, /PayrollApi\.listEmployees/);
     assert.match(employees, /useSearchParams/);
@@ -230,12 +230,12 @@ test('las pantallas React de catalogos, calculo y reportes usan la API real', ()
     assert.match(nomina, /PayrollApi\.closePayroll/);
     assert.match(nomina, /requireCheckbox|checkboxLabel/);
 
-    const bonos = read('frontend', 'src', 'pages', 'BonosPage.jsx');
-    const horasExtra = read('frontend', 'src', 'pages', 'OvertimePage.jsx');
-    const tiempo = read('frontend', 'src', 'pages', 'TiempoPage.jsx');
-    const prestamos = read('frontend', 'src', 'pages', 'PrestamosPage.jsx');
+    const bonos = read('frontend', 'src', 'presentation', 'pages', 'BonosPage.jsx');
+    const horasExtra = read('frontend', 'src', 'presentation', 'pages', 'OvertimePage.jsx');
+    const tiempo = read('frontend', 'src', 'presentation', 'pages', 'TiempoPage.jsx');
+    const prestamos = read('frontend', 'src', 'presentation', 'pages', 'PrestamosPage.jsx');
 
-    const recordsApi = read('frontend', 'src', 'pages', 'recordsApi.js');
+    const recordsApi = read('frontend', 'src', 'application', 'recordsApi.js');
 
     assert.match(bonos, /PayrollApi\.createBonus/);
     assert.match(bonos, /kind="bonus"/);
@@ -257,10 +257,10 @@ test('las pantallas React de catalogos, calculo y reportes usan la API real', ()
 });
 
 test('el portal React conserva pestañas, formulario de prestamo y recibos', () => {
-    const page = read('frontend', 'src', 'pages', 'EmployeePortalPage.jsx');
-    const tabs = read('frontend', 'src', 'portal', 'PortalTabs.jsx');
-    const loans = read('frontend', 'src', 'portal', 'LoansPanel.jsx');
-    const summary = read('frontend', 'src', 'portal', 'SummaryPanel.jsx');
+    const page = read('frontend', 'src', 'presentation', 'pages', 'EmployeePortalPage.jsx');
+    const tabs = read('frontend', 'src', 'presentation', 'portal', 'PortalTabs.jsx');
+    const loans = read('frontend', 'src', 'presentation', 'portal', 'LoansPanel.jsx');
+    const summary = read('frontend', 'src', 'presentation', 'portal', 'SummaryPanel.jsx');
     const styles = read('frontend', 'src', 'styles.css');
 
     assert.match(page, /Api\.getPortalAccount/);

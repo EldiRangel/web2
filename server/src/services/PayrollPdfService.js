@@ -1,25 +1,15 @@
+// Genera en memoria los PDF de recibos y reportes de nomina
 'use strict';
 
 const PDFDocument = require('pdfkit');
 const PayrollRepository = require('../repositories/PayrollRepository');
 
-/**
- * Servicio de generacion de PDF de recibos de pago y reportes de nomina.
- * Utiliza pdfkit para generar documentos PDF en memoria.
- */
 class PayrollPdfService {
+    
     constructor({ repository = new PayrollRepository() } = {}) {
         this.repository = repository;
     }
 
-    /**
-     * Genera el PDF de un recibo de pago individual para un empleado.
-     *
-     * @param {Object} params
-     * @param {string} params.periodo - codigo del periodo (YYYY-MM)
-     * @param {number} params.empleadoId - ID del empleado
-     * @returns {Promise<Buffer>} buffer del PDF generado
-     */
     async generarReciboPDF({ periodo, empleadoId }) {
         // Obtener la prenomina calculada para el periodo
         const prenomina = await this.repository.getPrenomina(periodo);
@@ -42,16 +32,16 @@ class PayrollPdfService {
         const chunks = [];
         doc.on('data', chunk => chunks.push(chunk));
 
-        // ================= CABECERA =================
+      
         doc.fontSize(20).font('Helvetica-Bold').fillColor('#1a3a5c').text('SISTEMA DE NOMINA', { align: 'center' });
         doc.fontSize(14).font('Helvetica').fillColor('#555555').text('Recibo de Pago', { align: 'center' });
         doc.moveDown();
 
-        // Linea separadora
+      
         doc.strokeColor('#1a3a5c').lineWidth(2).moveTo(60, doc.y).lineTo(540, doc.y).stroke();
         doc.moveDown();
 
-        // ================= DATOS DEL RECIBO =================
+        //recibo
         const datos = [
             ['Periodo:', periodo],
             ['Run #:', String(prenomina.run.numero)],
@@ -74,7 +64,6 @@ class PayrollPdfService {
 
         doc.moveDown(2);
 
-        // ================= TABLA DE CONCEPTOS =================
         doc.fontSize(12).font('Helvetica-Bold').fillColor('#1a3a5c').text('Detalle de Conceptos', { underline: true });
         doc.moveDown();
 
@@ -82,7 +71,6 @@ class PayrollPdfService {
         const colX = [60, 200, 320, 400, 480];
         const colW = [140, 80, 80, 80, 80];
 
-        // Cabecera de tabla
         doc.font('Helvetica-Bold').fontSize(9).fillColor('#ffffff');
         doc.rect(60, tablaInicio, 480, 20).fill('#1a3a5c');
         const headers = ['Concepto', 'Tipo', 'Cantidad', 'Tarifa', 'Importe'];
@@ -116,7 +104,6 @@ class PayrollPdfService {
 
         doc.moveDown(0.5);
 
-        // ================= TOTALES =================
         doc.strokeColor('#1a3a5c').lineWidth(1).moveTo(60, filaY).lineTo(540, filaY).stroke();
         doc.moveDown(0.3);
 
@@ -140,7 +127,6 @@ class PayrollPdfService {
 
         doc.moveDown(1);
 
-        // ================= PIE DE PAGINA =================
         const paginaActual = doc.page;
         doc.fontSize(8).font('Helvetica').fillColor('#777777');
         doc.text(
@@ -166,9 +152,6 @@ class PayrollPdfService {
         });
     }
 
-    /**
-     * Genera un reporte resumen de nomina por periodo en PDF.
-     */
     async generarReporteNominaPDF({ periodo }) {
         const prenomina = await this.repository.getPrenomina(periodo);
 
@@ -248,6 +231,7 @@ class PayrollPdfService {
     }
 }
 
+// Formatea un valor como moneda con dos decimales
 function formatoMoneda(valor) {
     return Number(valor || 0).toLocaleString('es-VE', {
         minimumFractionDigits: 2,

@@ -1,59 +1,10 @@
 'use strict';
 
-const fs = require('fs');
-const path = require('path');
 const MethodRegistry = require('./MethodRegistry');
 const { ValidationError } = require('../errors/AppError');
 
 const SUBSYSTEM = 'Nomina';
-const BUSINESS_DIR = path.join(__dirname, '..', 'business');
 
-const BUSINESS_FILES = [
-    'Empleados.js',
-    'Salarios.js',
-    'Bonos.js',
-    'HorasExtras.js',
-    'Prestamos.js',
-    'Prenomina.js',
-    'NominaDefinitiva.js',
-    'PayrollCalculator.js',
-    'validation.js'
-];
-
-function hasBusinessLayer() {
-    return BUSINESS_FILES.every(file => fs.existsSync(path.join(BUSINESS_DIR, file)));
-}
-
-function ensureParams(params) {
-    if (params === undefined || params === null) {
-        return {};
-    }
-
-    if (typeof params !== 'object' || Array.isArray(params)) {
-        throw new ValidationError('Los parametros de la operacion no son validos.');
-    }
-
-    return params;
-}
-
-function optionalEnum(data, field, allowed, defaultValue) {
-    const value = data[field];
-
-    if (value === undefined) {
-        return defaultValue;
-    }
-
-    if (!allowed.includes(value)) {
-        throw new ValidationError(
-            `El campo ${field} debe ser uno de: ${allowed.join(', ')}.`
-        );
-    }
-
-    return value;
-}
-
-// Los identificadores de columna son sensibles a mayusculas (fechaIngreso),
-// por eso no usamos optionalEnum: ese helper normaliza todo a MAYUSCULAS.
 function optionalCaseSensitiveEnum(data, field, allowed, defaultValue) {
     const value = data[field];
     if (value === undefined || value === null || value === '') return defaultValue;
@@ -65,30 +16,7 @@ function optionalCaseSensitiveEnum(data, field, allowed, defaultValue) {
     return value;
 }
 
-function requirePositiveIntegerParam(data, field) {
-    const value = data[field];
-
-    if (!Number.isSafeInteger(value) || value <= 0) {
-        throw new ValidationError(`El campo ${field} es obligatorio y debe ser un entero positivo.`);
-    }
-
-    return value;
-}
-
-function optionalPositiveIntegerParam(data, field) {
-    const value = data[field];
-
-    if (value === undefined) {
-        return undefined;
-    }
-
-    if (!Number.isSafeInteger(value) || value <= 0) {
-        throw new ValidationError(`El campo ${field} debe ser un entero positivo.`);
-    }
-
-    return value;
-}
-
+// Valida un entero no negativo opcional
 function optionalNonNegativeIntegerParam(data, field) {
     const value = data[field];
 
@@ -103,6 +31,7 @@ function optionalNonNegativeIntegerParam(data, field) {
     return value;
 }
 
+// Valida un booleano opcional
 function optionalBooleanParam(data, field) {
     const value = data[field];
 
@@ -117,6 +46,7 @@ function optionalBooleanParam(data, field) {
     return value;
 }
 
+// Valida y recorta texto opcional
 function optionalTextParam(data, field, max = 100) {
     const value = data[field];
 
@@ -131,210 +61,7 @@ function optionalTextParam(data, field, max = 100) {
     return value.trim().slice(0, max);
 }
 
-function requirePeriodParam(data, field) {
-    const value = data[field];
-
-    if (typeof value !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(value)) {
-        throw new ValidationError(`El campo ${field} debe tener formato YYYY-MM.`);
-    }
-
-    return value;
-}
-
-function optionalPeriodParam(data, field) {
-    if (data[field] === undefined) {
-        return undefined;
-    }
-
-    return requirePeriodParam(data, field);
-}
-
-function employeeIdsParam(data, field) {
-    const value = data[field];
-
-    if (value === undefined) {
-        return undefined;
-    }
-
-    if (!Array.isArray(value) || value.length === 0) {
-        throw new ValidationError(`El campo ${field} debe ser un arreglo de enteros positivos.`);
-    }
-
-    for (const id of value) {
-        if (!Number.isSafeInteger(id) || id <= 0) {
-            throw new ValidationError(`El campo ${field} debe contener solo enteros positivos.`);
-        }
-    }
-
-    return [...new Set(value)];
-}
-
-function requireTrueParam(data, field) {
-    if (data[field] !== true) {
-        throw new ValidationError(`El campo ${field} debe ser true.`);
-    }
-
-    return true;
-}
-
-function placeholder(operation) {
-    return () => ({
-        pendiente: true,
-        operacion: operation,
-        mensaje: 'La capa business no esta implementada todavia.'
-    });
-}
-
-/**
- * Modo sin capa business.
- *
- * Mantiene registradas las mismas operaciones del catalogo de seguridad para
- * poder probar autenticacion, permisos, validacion y respuestas del Dispatcher
- * sin depender de la logica de nomina. Cuando los archivos de business existan,
- * createMethodRegistry usara automaticamente la implementacion real.
- */
-function registerPlaceholderMethods(registry) {
-    registry.register({
-        subsystem: SUBSYSTEM,
-        className: 'Empleados',
-        method: 'listar',
-        validate: params => {
-            const data = ensureParams(params);
-            const limite = optionalPositiveIntegerParam(data, 'limite');
-            return {
-                estado: optionalEnum(data, 'estado', ['ACTIVO', 'INACTIVO', 'TODOS'], 'ACTIVO'),
-                limite: limite || 100,
-                paginado: optionalBooleanParam(data, 'paginado') || false,
-                offset: optionalNonNegativeIntegerParam(data, 'offset') || 0,
-                busqueda: optionalTextParam(data, 'busqueda') || ''
-            };
-        },
-        execute: placeholder('Empleados.listar')
-    });
-
-    registry.register({
-        subsystem: SUBSYSTEM,
-        className: 'Empleados',
-        method: 'consultar',
-        validate: params => {
-            const data = ensureParams(params);
-            return { empleadoId: requirePositiveIntegerParam(data, 'empleadoId') };
-        },
-        execute: placeholder('Empleados.consultar')
-    });
-
-    registry.register({
-        subsystem: SUBSYSTEM,
-        className: 'Empleados',
-        method: 'actualizar',
-        validate: params => {
-            const data = ensureParams(params);
-            return { ...data, empleadoId: requirePositiveIntegerParam(data, 'empleadoId') };
-        },
-        execute: placeholder('Empleados.actualizar')
-    });
-
-    registry.register({
-        subsystem: SUBSYSTEM,
-        className: 'Salarios',
-        method: 'consultar',
-        validate: params => {
-            const data = ensureParams(params);
-            return { empleadoId: requirePositiveIntegerParam(data, 'empleadoId') };
-        },
-        execute: placeholder('Salarios.consultar')
-    });
-
-    registry.register({
-        subsystem: SUBSYSTEM,
-        className: 'Bonos',
-        method: 'listar',
-        validate: params => {
-            const data = ensureParams(params);
-            return {
-                empleadoId: optionalPositiveIntegerParam(data, 'empleadoId'),
-                periodo: optionalPeriodParam(data, 'periodo')
-            };
-        },
-        execute: placeholder('Bonos.listar')
-    });
-
-    registry.register({
-        subsystem: SUBSYSTEM,
-        className: 'HorasExtras',
-        method: 'listar',
-        validate: params => {
-            const data = ensureParams(params);
-            return {
-                empleadoId: optionalPositiveIntegerParam(data, 'empleadoId'),
-                periodo: optionalPeriodParam(data, 'periodo')
-            };
-        },
-        execute: placeholder('HorasExtras.listar')
-    });
-
-    registry.register({
-        subsystem: SUBSYSTEM,
-        className: 'Prestamos',
-        method: 'listar',
-        validate: params => {
-            const data = ensureParams(params);
-            return { empleadoId: optionalPositiveIntegerParam(data, 'empleadoId') };
-        },
-        execute: placeholder('Prestamos.listar')
-    });
-
-    registry.register({
-        subsystem: SUBSYSTEM,
-        className: 'Prenomina',
-        method: 'calcular',
-        validate: params => {
-            const data = ensureParams(params);
-            return {
-                periodo: requirePeriodParam(data, 'periodo'),
-                empleadoIds: employeeIdsParam(data, 'empleadoIds')
-            };
-        },
-        execute: placeholder('Prenomina.calcular')
-    });
-
-    registry.register({
-        subsystem: SUBSYSTEM,
-        className: 'Prenomina',
-        method: 'consultar',
-        validate: params => {
-            const data = ensureParams(params);
-            return { periodo: requirePeriodParam(data, 'periodo') };
-        },
-        execute: placeholder('Prenomina.consultar')
-    });
-
-    registry.register({
-        subsystem: SUBSYSTEM,
-        className: 'NominaDefinitiva',
-        method: 'consultar',
-        validate: params => {
-            const data = ensureParams(params);
-            return { periodo: requirePeriodParam(data, 'periodo') };
-        },
-        execute: placeholder('NominaDefinitiva.consultar')
-    });
-
-    registry.register({
-        subsystem: SUBSYSTEM,
-        className: 'NominaDefinitiva',
-        method: 'cerrar',
-        validate: params => {
-            const data = ensureParams(params);
-            return {
-                periodo: requirePeriodParam(data, 'periodo'),
-                confirmar: requireTrueParam(data, 'confirmar')
-            };
-        },
-        execute: placeholder('NominaDefinitiva.cerrar')
-    });
-}
-
+// Registra las operaciones reales de negocio
 function registerBusinessMethods(registry, repository) {
     const PayrollRepository = require('../repositories/PayrollRepository');
     const Empleados = require('../business/Empleados');
@@ -366,6 +93,7 @@ function registerBusinessMethods(registry, repository) {
     const prenomina = new Prenomina(db);
     const nominaDefinitiva = new NominaDefinitiva(db);
 
+    // Registra Empleados.listar
     registry.register({
         subsystem: SUBSYSTEM,
         className: 'Empleados',
@@ -458,6 +186,7 @@ function registerBusinessMethods(registry, repository) {
         execute: params => empleados.consultar(params)
     });
 
+    // Registra Salarios.consultar
     registry.register({
         subsystem: SUBSYSTEM,
         className: 'Salarios',
@@ -469,6 +198,7 @@ function registerBusinessMethods(registry, repository) {
         execute: params => salarios.consultar(params)
     });
 
+    // Registra Bonos.listar
     registry.register({
         subsystem: SUBSYSTEM,
         className: 'Bonos',
@@ -525,6 +255,7 @@ function registerBusinessMethods(registry, repository) {
         })
     });
 
+    // Registra HorasExtras.listar
     registry.register({
         subsystem: SUBSYSTEM,
         className: 'HorasExtras',
@@ -585,6 +316,7 @@ function registerBusinessMethods(registry, repository) {
         })
     });
 
+    // Registra Prestamos.listar
     registry.register({
         subsystem: SUBSYSTEM,
         className: 'Prestamos',
@@ -596,6 +328,7 @@ function registerBusinessMethods(registry, repository) {
         execute: params => prestamos.listar(params)
     });
 
+    // Registra Tiempo.registrar
     registry.register({
         subsystem: SUBSYSTEM,
         className: 'Tiempo',
@@ -638,6 +371,7 @@ function registerBusinessMethods(registry, repository) {
         })
     });
 
+    // Registra Prenomina.calcular
     registry.register({
         subsystem: SUBSYSTEM,
         className: 'Prenomina',
@@ -663,6 +397,7 @@ function registerBusinessMethods(registry, repository) {
         execute: params => prenomina.consultar(params)
     });
 
+    // Registra NominaDefinitiva.consultar
     registry.register({
         subsystem: SUBSYSTEM,
         className: 'NominaDefinitiva',
@@ -689,31 +424,13 @@ function registerBusinessMethods(registry, repository) {
     });
 }
 
-/**
- * Une las filas de seguridad (subsystem/class/method) con funciones reales.
- * Ninguna funcion se obtiene dinamicamente del cliente ni de la base.
- *
- * Si la carpeta business no existe, registra stubs de las mismas operaciones
- * para que el servidor y el flujo de seguridad sigan funcionando.
- */
+// Crea el registro con las operaciones reales de negocio
 function createMethodRegistry({ repository } = {}) {
     const registry = new MethodRegistry();
-
-    if (hasBusinessLayer()) {
-        registerBusinessMethods(registry, repository);
-        return registry;
-    }
-
-    console.warn(
-        '[Dispatcher] Capa business no encontrada. ' +
-        'Las operaciones quedan registradas en modo PENDIENTE.'
-    );
-    registerPlaceholderMethods(registry);
-
+    registerBusinessMethods(registry, repository);
     return registry;
 }
 
 module.exports = {
-    SUBSYSTEM,
     createMethodRegistry
 };

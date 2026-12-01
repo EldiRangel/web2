@@ -4,6 +4,7 @@ const MANAGEMENT_PROFILES = Object.freeze(['admin', 'editor', 'viewer']);
 const WRITE_PROFILES = Object.freeze(['admin', 'editor']);
 const EMPLOYEE_PROFILE = 'empleado';
 
+
 function normalizeProfileNames(profiles = []) {
     if (!Array.isArray(profiles)) return [];
     return profiles
@@ -26,8 +27,6 @@ function isEmployeePortalOnly(profiles) {
 module.exports = {
     MANAGEMENT_PROFILES,
     WRITE_PROFILES,
-    EMPLOYEE_PROFILE,
-    normalizeProfileNames,
     hasAnyProfile,
     isEmployeePortalOnly
 };

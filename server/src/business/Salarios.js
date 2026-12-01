@@ -8,6 +8,7 @@ class Salarios {
         this.repository = repository;
     }
 
+    // Devuelve el salario del empleado
     async consultar({ empleadoId }) {
         const salary = await this.repository.getSalary(empleadoId);
         if (!salary) {

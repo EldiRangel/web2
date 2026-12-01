@@ -1,6 +1,8 @@
-﻿const pool = require('../config/database');
+﻿// Consultas de usuarios, perfiles, tokens y bloqueo por intentos fallidos
+const pool = require('../config/database');
 
 const userModel = {
+    // Busca un usuario por correo
     async findByEmail(email) {
         const result = await pool.query(
             `SELECT id, person_id, name, email, password, active, created_at
@@ -11,6 +13,7 @@ const userModel = {
         return result.rows[0] || null;
     },
 
+    // Busca un usuario por identificador
     async findById(id) {
         const result = await pool.query(
             `SELECT id, person_id, name, email, active, created_at
@@ -21,6 +24,7 @@ const userModel = {
         return result.rows[0] || null;
     },
 
+    // Lista los perfiles activos del usuario
     async getProfilesByUserId(userId) {
         const result = await pool.query(
             `SELECT p.id, p.name, p.description
@@ -36,6 +40,7 @@ const userModel = {
     },
 
   
+    // Lista todos los perfiles activos
     async listProfiles() {
         const result = await pool.query(
             `SELECT id, name, description
@@ -47,6 +52,7 @@ const userModel = {
     },
 
     
+    // Busca perfiles activos por nombre
     async findProfilesByNames(names = []) {
         if (!names.length) return [];
         const result = await pool.query(
@@ -60,6 +66,7 @@ const userModel = {
         return result.rows;
     },
 
+    // Crea persona y usuario dentro de una transaccion
     async createUser({ name, email, passwordHash }) {
         const client = await pool.connect();
 
@@ -92,6 +99,7 @@ const userModel = {
         }
     },
 
+    // Asocia perfiles activos al usuario
     async attachProfiles(userId, profileNames = []) {
         if (!profileNames.length) return;
         await pool.query(
@@ -106,90 +114,6 @@ const userModel = {
         );
     },
 
-    // ------------------------------------------------------------------
-    // Refresh tokens JWT
-    // ------------------------------------------------------------------
-    async saveRefreshToken(userId, token, expiresAt) {
-        await pool.query(
-            `INSERT INTO refresh_tokens (user_id, token, expires_at) VALUES ($1, $2, $3)`,
-            [userId, token, expiresAt]
-        );
-    },
-
-    async findRefreshToken(token) {
-        const result = await pool.query(
-            `SELECT id, user_id, token, expires_at, revoked FROM refresh_tokens WHERE token = $1`,
-            [token]
-        );
-        return result.rows[0] || null;
-    },
-
-    async revokeRefreshToken(token) {
-        await pool.query(
-            `UPDATE refresh_tokens SET revoked = TRUE WHERE token = $1`,
-            [token]
-        );
-    },
-
-    async revokeAllRefreshTokens(userId) {
-        await pool.query(
-            `UPDATE refresh_tokens SET revoked = TRUE WHERE user_id = $1 AND revoked = FALSE`,
-            [userId]
-        );
-    },
-
-    // ------------------------------------------------------------------
-    // Intento de login (bloqueo por fuerza bruta)
-    // ------------------------------------------------------------------
-    async recordLoginAttempt(email, ip, success) {
-        try {
-            await pool.query(
-                `INSERT INTO login_attempts (email, ip, success) VALUES ($1, $2, $3)`,
-                [email, ip, success]
-            );
-        } catch (err) {
-            console.error('[userModel.recordLoginAttempt]', err);
-        }
-    },
-
-    async incrementFailedAttempts(userId) {
-        const row = await pool.query(
-            `SELECT failed_login_attempts FROM users WHERE id = $1`,
-            [userId]
-        );
-        const current = row.rows[0] ? row.rows[0].failed_login_attempts : 0;
-        const next = current + 1;
-
-        if (next >= 5) {
-            const lockedUntil = new Date(Date.now() + 15 * 60 * 1000);
-            await pool.query(
-                `UPDATE users SET failed_login_attempts = $1, locked_until = $2 WHERE id = $3`,
-                [next, lockedUntil, userId]
-            );
-        } else {
-            await pool.query(
-                `UPDATE users SET failed_login_attempts = $1 WHERE id = $2`,
-                [next, userId]
-            );
-        }
-    },
-
-    async resetFailedAttempts(userId) {
-        await pool.query(
-            `UPDATE users SET failed_login_attempts = 0, locked_until = NULL WHERE id = $1`,
-            [userId]
-        );
-    },
-
-    async isUserLocked(userId) {
-        const row = await pool.query(
-            `SELECT locked_until FROM users WHERE id = $1`,
-            [userId]
-        );
-        if (!row.rows[0]) return false;
-        const lockedUntil = row.rows[0].locked_until;
-        return lockedUntil && new Date(lockedUntil) > new Date();
-    }
 };
 
 module.exports = userModel;

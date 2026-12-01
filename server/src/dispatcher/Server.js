@@ -1,3 +1,4 @@
+// Expone el endpoint unico del dispatcher 
 'use strict';
 
 const express = require('express');
@@ -29,6 +30,7 @@ function createDispatcherRouter({
     return router;
 }
 
+// Convierte errores en respuestas HTTP seguras
 function sendError(res, error) {
     const isAppError = error instanceof AppError;
     const status = isAppError ? error.status : 500;
@@ -54,6 +56,5 @@ function sendError(res, error) {
 }
 
 module.exports = {
-    createDispatcherRouter,
-    sendError
+    createDispatcherRouter
 };

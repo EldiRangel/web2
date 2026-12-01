@@ -31,7 +31,6 @@ class PermissionMethodMap extends Map {
         return this;
     }
 
-    
     removeProfile(profileId) {
         const normalizedProfileId = normalizePositiveInteger(profileId, 'profileId');
 

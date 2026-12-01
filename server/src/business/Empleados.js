@@ -27,6 +27,7 @@ class Empleados {
         this.repository = repository;
     }
 
+    // Lista empleados 
     async listar({
         estado = 'ACTIVO',
         limite = 100,
@@ -62,6 +63,7 @@ class Empleados {
         };
     }
 
+    // Valida y crea un empleado
     async crear({
         codigo,
         nombre,
@@ -136,6 +138,7 @@ class Empleados {
         return mapEmployee(employee);
     }
 
+    // Valida y actualiza un empleado
     async actualizar({
         empleadoId,
         codigo,
@@ -221,6 +224,7 @@ class Empleados {
         return mapEmployee(employee);
     }
 
+    // Devuelve un empleado por identificador
     async consultar({ empleadoId }) {
         const employee = await this.repository.getEmployeeById(empleadoId);
         if (!employee) {

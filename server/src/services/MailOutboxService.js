@@ -1,3 +1,4 @@
+// Gestiona la cola de correos salientes en la tabla mail_outbox
 'use strict';
 
 const pool = require('../../config/database');
@@ -10,6 +11,7 @@ const pool = require('../../config/database');
  * mismo servidor en produccion) puede leer la cola y enviarlos via SMTP.
  */
 class MailOutboxService {
+    // Inserta un correo nuevo en estado PENDIENTE
     async encolar({ toEmail, toName, subject, bodyText, bodyHtml, template, templateData }) {
         const result = await pool.query(
             `INSERT INTO mail_outbox
@@ -29,6 +31,7 @@ class MailOutboxService {
         return result.rows[0];
     }
 
+    // Lista la cola con filtros y paginacion opcional
     async listar({ estado = null, limite = 100, paginado = false, offset = 0 } = {}) {
         const conditions = [];
         const params = [];
@@ -83,6 +86,7 @@ class MailOutboxService {
         };
     }
 
+    // Marca un correo como enviado
     async marcarEnviado(id) {
         await pool.query(
             `UPDATE mail_outbox
@@ -92,6 +96,7 @@ class MailOutboxService {
         );
     }
 
+    // Marca un correo como fallido y suma un intento
     async marcarFallido(id, errorMensaje) {
         await pool.query(
             `UPDATE mail_outbox

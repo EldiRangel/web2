@@ -1,18 +1,12 @@
 'use strict';
 
 const { ConflictError, ValidationError } = require('../errors/AppError');
+const { round2, sum } = require('../utils/money');
 
-function round2(value) {
-    return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
-}
-
+// Convierte un valor a numero seguro
 function toAmount(value) {
     const number = Number(value);
     return Number.isFinite(number) ? number : 0;
-}
-
-function sum(values) {
-    return values.reduce((total, value) => total + Number(value || 0), 0);
 }
 
 const PAYMENT_TYPES = new Set(['FIJO', 'POR_HORA']);
@@ -36,6 +30,7 @@ function normalizePaymentType(value) {
     return normalized;
 }
 
+// Valida la frecuencia de pago
 function normalizePayFrequency(value) {
     const normalized = String(value || 'MENSUAL').toUpperCase();
 
@@ -48,10 +43,12 @@ function normalizePayFrequency(value) {
     return normalized;
 }
 
+// Ajusta el salario mensual al periodo pagado
 function periodBaseAmount(monthlyAmount, payFrequency) {
     return round2(toAmount(monthlyAmount) * FREQUENCY_FACTOR[payFrequency]);
 }
 
+// Construye una linea de nomina validada
 function buildLine({
     conceptId,
     conceptCode,
@@ -80,11 +77,8 @@ function buildLine({
     };
 }
 
-/**
- * Calculo puro de prenomina. No accede a la base de datos; recibe las
- * entradas ya cargadas por PayrollRepository y devuelve las lineas que se
- * persistiran en payroll_results / payroll_lines.
- */
+
+// Calcula percepciones y deducciones del empleado
 function calculateEmployee({
     employee,
     baseSalary,
@@ -285,6 +279,7 @@ function calculateEmployee({
     };
 }
 
+// Calcula la prenomina y los totales globales
 function calculatePayroll(employees) {
     if (!Array.isArray(employees) || employees.length === 0) {
         throw new ConflictError('No hay empleados para calcular la prenomina.');

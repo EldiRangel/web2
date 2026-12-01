@@ -8,6 +8,7 @@ const {
     ConflictError,
     ValidationError
 } = require('../errors/AppError');
+const { round2, sum } = require('../utils/money');
 
 function toNumber(value) {
     if (value === null || value === undefined) return null;
@@ -18,12 +19,10 @@ function toNumber(value) {
 function normalizeSearch(value) {
     const text = String(value || '').trim().slice(0, 100);
     if (!text) return null;
-    // Escapar comodines para que la busqueda sea literal.
+
     return text.replace(/[\\%_]/g, char => `\\${char}`);
 }
 
-// Solo estas columnas pueden usarse en ORDER BY: nunca se interpola texto del
-// cliente directamente en la consulta.
 const EMPLOYEE_SORT_COLUMNS = {
     nombre: 'p.name',
     codigo: 'e.employee_code',
@@ -39,18 +38,11 @@ function employeeOrderClause(orden, direccion) {
     return `ORDER BY ${column} ${direction}, e.id ASC`;
 }
 
-function round2(value) {
-    return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
-}
-
-function sum(values) {
-    return values.reduce((total, value) => total + Number(value || 0), 0);
-}
-
 function toIso(value) {
     if (!value) return null;
     return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 }
+
 
 const LOAN_REQUEST_SELECT = `
     SELECT l.id,
@@ -72,6 +64,7 @@ const LOAN_REQUEST_SELECT = `
       INNER JOIN person p ON p.id = e.person_id
       LEFT JOIN pay_periods spp ON spp.id = l.start_period_id`;
 
+// Convierte una solicitud a objeto de dominio
 function mapLoanRequest(row) {
     if (!row) return null;
     return {
@@ -94,14 +87,8 @@ function mapLoanRequest(row) {
     };
 }
 
-/**
- * Acceso a datos del modelo de nomina definido en database/payroll.sql.
- *
- * Todos los metodos usan consultas parametrizadas. Las operaciones que
- * modifican varias tablas se ejecutan dentro de una transaccion con bloqueo
- * del periodo para evitar calculos o cierres concurrentes.
- */
 class PayrollRepository {
+    
     constructor({ db = pool } = {}) {
         this.db = db;
     }
@@ -132,7 +119,7 @@ class PayrollRepository {
             try {
                 await client.query('ROLLBACK');
             } catch (rollbackError) {
-                // La transaccion pudo no haber iniciado.
+            
             }
 
             if (error instanceof AppError) {
@@ -196,10 +183,6 @@ class PayrollRepository {
         }));
     }
 
-    /**
-     * Alta de periodos mensuales. El codigo queda sincronizado con las fechas
-     * para que el calculo de prenomina encuentre siempre el rango correcto.
-     */
     async createPeriod({ periodo, fechaInicio, fechaFin, fechaPago = null }) {
         const code = typeof periodo === 'string' ? periodo.trim() : '';
         if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(code)) {
@@ -257,6 +240,7 @@ class PayrollRepository {
         }
     }
 
+// Obtiene empleados aplicando filtros
     async getEmployees({ employeeIds = null, status = null, limit = 200, busqueda = null } = {}) {
         const page = await this.getEmployeesPage({
             employeeIds,
@@ -268,6 +252,7 @@ class PayrollRepository {
         return page.rows;
     }
 
+// Cuenta los empleados que cumplen los filtros
     async countEmployees({ employeeIds = null, status = null, busqueda = null } = {}) {
         const conditions = [];
         const params = [];
@@ -311,6 +296,7 @@ class PayrollRepository {
         return result.rows[0] ? Number(result.rows[0].total) : 0;
     }
 
+// Lista una pagina de empleados con su total
     async getEmployeesPage({
         employeeIds = null,
         status = null,
@@ -416,6 +402,7 @@ class PayrollRepository {
         };
     }
 
+// Crea persona, empleado y salario inicial
     async createEmployee({
         codigo,
         nombre,
@@ -512,11 +499,8 @@ class PayrollRepository {
         });
     }
 
-    /**
-     * Actualiza la ficha del empleado y, cuando se indica un salario base,
-     * cierra la compensacion vigente y abre una nueva dentro de la misma
-     * transaccion. El historial se conserva como registros INACTIVA.
-     */
+ 
+// Actualiza la ficha y el historial salarial
     async updateEmployee({
         empleadoId,
         codigo,
@@ -603,9 +587,7 @@ class PayrollRepository {
                     ? salarioDesde
                     : new Date().toISOString().slice(0, 10);
 
-                // No se cambia effective_to: marcar como INACTIVA basta para que
-                // las consultas de salario vigente ignoren el registro anterior
-                // y evita fechas fin anteriores al inicio del propio registro.
+           
                 await client.query(
                     `UPDATE employee_compensations ec
                         SET status = 'INACTIVA'
@@ -654,6 +636,7 @@ class PayrollRepository {
         });
     }
 
+// Busca un empleado por identificador
     async getEmployeeById(employeeId) {
         const employees = await this.getEmployees({
             employeeIds: [employeeId],
@@ -682,12 +665,7 @@ class PayrollRepository {
         };
     }
 
-    /**
-     * Crea (o rehabilita) el usuario del portal usando la MISMA persona del
-     * empleado. Tambien permite actualizar el correo en la misma transaccion,
-     * de modo que person.email y users.email nunca queden descuadrados.
-     * getEmployeeByUserId valida este vinculo al resolver /mi-cuenta.
-     */
+// Crea o rehabilita el usuario del portal
     async upsertEmployeeUser({ empleadoId, passwordHash = null, correo = null }) {
         const id = Number(empleadoId);
         if (!Number.isSafeInteger(id) || id <= 0) {
@@ -764,8 +742,7 @@ class PayrollRepository {
             let claveActualizada = false;
 
             if (existing) {
-                // Reutiliza el usuario (por ejemplo, uno creado por registro
-                // publico con el mismo correo) y lo vincula a la persona real.
+                // Reutiliza el usuario
                 if (hasPassword) {
                     await client.query(
                         `UPDATE users
@@ -823,6 +800,7 @@ class PayrollRepository {
         });
     }
 
+// Resuelve el empleado vinculado a un usuario
     async getEmployeeByUserId(userId) {
         const result = await this._query(
             `SELECT e.id,
@@ -866,6 +844,7 @@ class PayrollRepository {
         };
     }
 
+// Consulta el salario vigente del empleado
     async getSalary(employeeId) {
         const result = await this._query(
             `SELECT e.id,
@@ -914,6 +893,7 @@ class PayrollRepository {
         };
     }
 
+// Lista bonos con filtros opcionales
     async listBonuses({ empleadoId = null, periodo = null } = {}) {
         const result = await this._query(
             `SELECT b.id,
@@ -952,6 +932,7 @@ class PayrollRepository {
         }));
     }
 
+// Inserta un bono pendiente
     async createBonus({ employeeId, periodId, conceptId, amount, reason = null, createdBy = null }) {
         const result = await this._query(
             `INSERT INTO bonus_entries
@@ -968,6 +949,7 @@ class PayrollRepository {
         };
     }
 
+// Aprueba un bono con bloqueo de fila
     async approveBonus(bonoId) {
         return this._withTransaction(async client => {
             const current = await client.query(
@@ -1003,6 +985,7 @@ class PayrollRepository {
         });
     }
 
+// Lista horas extras con filtros opcionales
     async listOvertime({ empleadoId = null, periodo = null } = {}) {
         const result = await this._query(
             `SELECT o.id,
@@ -1047,6 +1030,7 @@ class PayrollRepository {
         }));
     }
 
+// Inserta un registro de horas extras
     async createOvertime({
         employeeId,
         periodId,
@@ -1088,6 +1072,7 @@ class PayrollRepository {
         };
     }
 
+// Aprueba horas extras con bloqueo de fila
     async approveOvertime(horasExtraId, approvedBy = null) {
         return this._withTransaction(async client => {
             const current = await client.query(
@@ -1124,6 +1109,7 @@ class PayrollRepository {
         });
     }
 
+// Lista registros de tiempo con filtros
     async listTimeEntries({ empleadoId = null, estado = null, limit = 200 } = {}) {
         const safeLimit = Math.max(1, Math.min(Number(limit) || 200, 500));
         const result = await this._query(
@@ -1160,6 +1146,7 @@ class PayrollRepository {
         }));
     }
 
+// Inserta un registro de tiempo del dia
     async createTimeEntry({ employeeId, workDate, hours, hourlyRate, notes = null, createdBy = null }) {
         const existing = await this._query(
             `SELECT id
@@ -1191,6 +1178,7 @@ class PayrollRepository {
         };
     }
 
+// Aprueba un registro de tiempo
     async approveTimeEntry(tiempoId, approvedBy = null) {
         return this._withTransaction(async client => {
             const current = await client.query(
@@ -1228,6 +1216,7 @@ class PayrollRepository {
         });
     }
 
+// Lista prestamos y sus cuotas
     async listLoans({ empleadoId = null } = {}) {
         const result = await this._query(
             `SELECT l.id,
@@ -1290,9 +1279,7 @@ class PayrollRepository {
         }));
     }
 
-    // ------------------------------------------------------------------
-    // Solicitudes de prestamo (portal del empleado / bandeja de nomina)
-    // ------------------------------------------------------------------
+// Busca un concepto activo por codigo
     async getPayrollConceptByCode(codigo) {
         const result = await this._query(
             `SELECT id, code, name
@@ -1306,6 +1293,7 @@ class PayrollRepository {
         return { id: row.id, code: row.code, name: row.name };
     }
 
+// Busca una solicitud de prestamo
     async getLoanRequest(loanId) {
         const result = await this._query(
             `${LOAN_REQUEST_SELECT} WHERE l.id = $1`,
@@ -1314,6 +1302,7 @@ class PayrollRepository {
         return mapLoanRequest(result.rows[0]);
     }
 
+// Lista las solicitudes pendientes
     async listPendingLoanRequests() {
         const result = await this._query(
             `${LOAN_REQUEST_SELECT}
@@ -1323,6 +1312,7 @@ class PayrollRepository {
         return result.rows.map(mapLoanRequest);
     }
 
+// Inserta una solicitud de prestamo
     async createLoanRequest({
         employeeId,
         conceptId,
@@ -1353,6 +1343,7 @@ class PayrollRepository {
         return this.getLoanRequest(result.rows[0].id);
     }
 
+// Resuelve la solicitud y programa las cuotas
     async resolveLoanRequest({ loanId, accion, periodIds = [], decisionNote = null, userId = null }) {
         return this._withTransaction(async client => {
             const locked = await client.query(
@@ -1434,6 +1425,7 @@ class PayrollRepository {
         });
     }
 
+// Obtiene salarios base vigentes en la fecha
     async getBaseSalaries(employeeIds, referenceDate) {
         const result = await this._query(
             `SELECT DISTINCT ON (ec.employee_id)
@@ -1466,6 +1458,7 @@ class PayrollRepository {
         }));
     }
 
+// Obtiene percepciones recurrentes del periodo
     async getRecurringPerceptions(periodId, employeeIds) {
         const result = await this._query(
             `SELECT ec.id,
@@ -1499,6 +1492,7 @@ class PayrollRepository {
         }));
     }
 
+// Obtiene deducciones recurrentes del periodo
     async getRecurringDeductions(periodId, employeeIds) {
         const result = await this._query(
             `SELECT d.id,
@@ -1531,6 +1525,7 @@ class PayrollRepository {
         }));
     }
 
+// Obtiene bonos aprobados del periodo
     async getApprovedBonuses(periodId, employeeIds) {
         const result = await this._query(
             `SELECT b.id,
@@ -1558,6 +1553,7 @@ class PayrollRepository {
         }));
     }
 
+// Obtiene horas extras aprobadas del periodo
     async getApprovedOvertime(periodId, employeeIds) {
         const result = await this._query(
             `SELECT o.id,
@@ -1591,6 +1587,7 @@ class PayrollRepository {
         }));
     }
 
+// Obtiene cuotas de prestamo programadas
     async getScheduledLoanInstallments(periodId, employeeIds) {
         const result = await this._query(
             `SELECT li.id,
@@ -1623,6 +1620,7 @@ class PayrollRepository {
         }));
     }
 
+    // Guarda o recalcula la prenomina del periodo
     async savePrenomina({ periodCode, userId = null, results, totals }) {
         return this._withTransaction(async client => {
             const periodResult = await client.query(
@@ -1779,6 +1777,7 @@ class PayrollRepository {
         });
     }
 
+    // Busca el periodo y su ejecucion con bloqueo
     async _getPeriodWithRun(periodCode) {
         const result = await this._query(
             `SELECT p.id AS period_id,
@@ -1818,6 +1817,7 @@ class PayrollRepository {
         return row;
     }
 
+    // Devuelve la prenomina calculada del periodo
     async getPrenomina(periodCode) {
         const period = await this._getPeriodWithRun(periodCode);
 
@@ -1962,6 +1962,7 @@ class PayrollRepository {
         };
     }
 
+    // Devuelve el estado de la nomina del periodo
     async getNominaStatus(periodCode) {
         const period = await this._getPeriodWithRun(periodCode);
 
@@ -2016,6 +2017,7 @@ class PayrollRepository {
         };
     }
 
+    // Cierra la nomina definitiva del periodo
     async closeNomina(periodCode, userId = null) {
         return this._withTransaction(async client => {
             const periodResult = await client.query(
@@ -2223,6 +2225,7 @@ class PayrollRepository {
         });
     }
 
+    // Obtiene registros de tiempo aprobados
     async getApprovedTimeEntries(periodId, employeeIds) {
         const result = await this._query(
             `SELECT t.employee_id,
@@ -2245,9 +2248,6 @@ class PayrollRepository {
         }));
     }
 
-    // ------------------------------------------------------------------
-    // Conceptos de nomina (Bloque 3: nomina venezolana)
-    // ------------------------------------------------------------------
     async listConcepts({ categoria = null, tipo = null, active = true } = {}) {
         const conditions = [];
         const params = [];
@@ -2293,6 +2293,7 @@ class PayrollRepository {
         }));
     }
 
+    // Busca un concepto por codigo
     async getConceptByCode(codigo) {
         const result = await this._query(
             `SELECT id, codigo, nombre, tipo, categoria, unidad, calculo,
@@ -2305,6 +2306,7 @@ class PayrollRepository {
         return result.rows[0] || null;
     }
 
+    // Lista los aportes de ley activos
     async listAportesLey({ active = true } = {}) {
         const result = await this._query(
             `SELECT tal.id, tal.concepto_id, c.codigo, c.nombre, tal.nombre AS aporte_nombre,
@@ -2328,9 +2330,7 @@ class PayrollRepository {
         }));
     }
 
-    // ------------------------------------------------------------------
-    // Despidos (Bloque 4: prorrateo por dias)
-    // ------------------------------------------------------------------
+    // Lista despidos con filtros opcionales
     async listDespidos({ employeeId = null, periodo = null } = {}) {
         const conditions = [];
         const params = [];
@@ -2376,6 +2376,7 @@ class PayrollRepository {
         }));
     }
 
+    // Busca el despido de un empleado
     async getDespidoByEmployee(employeeId) {
         const result = await this._query(
             `SELECT d.id, d.employee_id, d.fecha_efecto, d.motivo,
@@ -2389,6 +2390,7 @@ class PayrollRepository {
         return result.rows[0] || null;
     }
 
+    // Registra un nuevo despido
     async createDespido({ employeeId, fechaEfecto, motivo, tipoContrato }) {
         return this._withTransaction(async client => {
             // Marcar al empleado como cesado

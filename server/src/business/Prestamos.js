@@ -8,6 +8,7 @@ class Prestamos {
         this.repository = repository;
     }
 
+    // Lista prestamos con filtro opcional de empleado
     async listar({ empleadoId = null } = {}) {
         if (empleadoId !== null) {
             const employee = await this.repository.getEmployeeById(empleadoId);

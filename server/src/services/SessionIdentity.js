@@ -2,19 +2,12 @@
 
 const SecurityRepository = require('../repositories/SecurityRepository');
 
-/**
- * Revalida la identidad de cada peticion contra PostgreSQL.
- *
- * El Dispatcher ya lo hacia por su cuenta; las rutas personalizadas y las
- * paginas HTML no. Con este servicio una revocacion de permisos o una baja
- * de usuario deja de ser efectiva en la siguiente peticion, no al expirar
- * la cookie.
- */
 class SessionIdentityService {
+    // Inyecta el repositorio de seguridad
     constructor({ repository = new SecurityRepository() } = {}) {
         this.repository = repository;
     }
-
+    // Devuelve el usuario vigente o null si ya no esta activo
     async resolve(sessionUser) {
         const userId = Number(sessionUser && sessionUser.UserID);
         if (!Number.isSafeInteger(userId) || userId <= 0) return null;

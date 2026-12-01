@@ -2,16 +2,13 @@
 
 const { NotFoundError, ConflictError, ValidationError } = require('../errors/AppError');
 const PayrollRepository = require('../repositories/PayrollRepository');
-
-function round2(value) {
-    return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
-}
+const { round2 } = require('../utils/money');
 
 class Bonos {
     constructor(repository = new PayrollRepository()) {
         this.repository = repository;
     }
-
+    // Lista bonos con filtros opcionales
     async listar({ empleadoId = null, periodo = null } = {}) {
         if (empleadoId !== null) {
             const employee = await this.repository.getEmployeeById(empleadoId);
@@ -37,6 +34,7 @@ class Bonos {
         }));
     }
 
+    // Valida y registra un bono
     async crear({ empleadoId, periodo, conceptoId, monto, motivo, creadoPor }) {
         if (!Number.isSafeInteger(empleadoId) || empleadoId <= 0) {
             throw new ValidationError('El campo empleadoId es obligatorio y debe ser un entero positivo.');
@@ -84,6 +82,7 @@ class Bonos {
         };
     }
 
+    // Aprueba un bono pendiente
     async aprobar({ bonoId, aprobadoPor }) {
         if (!Number.isSafeInteger(bonoId) || bonoId <= 0) {
             throw new ValidationError('El campo bonoId es obligatorio y debe ser un entero positivo.');

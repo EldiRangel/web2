@@ -4,11 +4,9 @@ const { ConflictError, NotFoundError } = require('../errors/AppError');
 const PayrollRepository = require('../repositories/PayrollRepository');
 const PayrollCalculator = require('./PayrollCalculator');
 const VenezuelanPayroll = require('./VenezuelanPayroll');
+const { round2 } = require('../utils/money');
 
-function round2(value) {
-    return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
-}
-
+// Agrupa filas por empleado
 function groupByEmployee(rows) {
     const grouped = new Map();
 
@@ -22,6 +20,7 @@ function groupByEmployee(rows) {
     return grouped;
 }
 
+// Resume los importes por empleado
 function summaryLine(result) {
     const amountByConcept = code => round2(
         result.lines
@@ -48,10 +47,7 @@ class Prenomina {
         this.calculator = calculator;
     }
 
-    /**
-     * Calculo repetible mientras el periodo no este cerrado. Cada ejecucion
-     * reemplaza el snapshot persistido del periodo; no duplica resultados.
-     */
+    // Calcula la prenomina 
     async calcular({ periodo, empleadoIds = null }, context = {}) {
         const period = await this.repository.getPeriodByCode(periodo);
         if (!period) {
@@ -155,7 +151,7 @@ class Prenomina {
             }))
         );
 
-        // --- Integracion nomina venezolana: deducciones de ley (Bloque 3) ---
+        // deducciones de ley 
         const venezolano = new VenezuelanPayroll(this.repository);
         const periodoStart = period.startDate;
         const periodoEnd = period.endDate;
@@ -169,7 +165,7 @@ class Prenomina {
             const emp = employees.find(e => e.id === result.employee.id);
             if (!emp) continue;
 
-            // Calcular dias trabajados (considerando despidos - Bloque 4)
+            // Calcular dias trabajados (considerando despidos 
             const diasInfo = await venezolano.getDiasTrabajadosPeriodo({
                 empleadoId: emp.id,
                 periodoStart,
@@ -246,6 +242,7 @@ class Prenomina {
         };
     }
 
+    // Devuelve la prenomina guardada del periodo
     async consultar({ periodo }) {
         return this.repository.getPrenomina(periodo);
     }

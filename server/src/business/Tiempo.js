@@ -1,17 +1,16 @@
 'use strict';
 
-const { NotFoundError, ConflictError, ValidationError } = require('../errors/AppError');
+const { NotFoundError, ValidationError } = require('../errors/AppError');
 const PayrollRepository = require('../repositories/PayrollRepository');
-
-function round2(value) {
-    return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
-}
+const { round2 } = require('../utils/money');
 
 class Tiempo {
+
     constructor(repository = new PayrollRepository()) {
         this.repository = repository;
     }
 
+    // Valida y guarda un registro de tiempo
     async registrar({ empleadoId, fecha, horas, tarifaHora, notas, creadoPor }) {
         if (!Number.isSafeInteger(empleadoId) || empleadoId <= 0) {
             throw new ValidationError('El campo empleadoId es obligatorio y debe ser un entero positivo.');
@@ -52,6 +51,7 @@ class Tiempo {
         };
     }
 
+    // Aprueba un registro de tiempo
     async aprobar({ tiempoId, aprobadoPor }) {
         if (!Number.isSafeInteger(tiempoId) || tiempoId <= 0) {
             throw new ValidationError('El campo tiempoId es obligatorio y debe ser un entero positivo.');

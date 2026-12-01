@@ -1,28 +1,12 @@
 'use strict';
 
-const { ConflictError } = require('../errors/AppError');
-
-/**
- * Calculadora de nomina venezolana (Ley del Trabajo, LOTTT).
- *
- * Calcula deducciones de ley sobre el salario base:
- *   - SSO (Seguro Social Obrero): 4% del empleado
- *   - Paro Forzoso: 2% del empleado
- *   - FAOV (Fondo de Ahorro Vivienda): 2% del empleado
- *   - Aportes patronales (informativos, no se deducen al empleado)
- *
- * Soporte para prorrateo por dias trabajados (Bloque 4):
- *   - Si el empleado tiene fecha de cese dentro del periodo, se prorratea
- *     el salario base por dias trabajados.
- */
 class VenezuelanPayroll {
+
     constructor(repository) {
         this.repository = repository;
     }
 
-    /**
-     * Obtiene los conceptos de ley activos para aplicar en una nomina.
-     */
+    // Obtiene los conceptos de ley activos
     async getConceptosLey() {
         const conceptos = await this.repository.listConcepts({
             categoria: 'LEY',
@@ -31,27 +15,15 @@ class VenezuelanPayroll {
         return conceptos;
     }
 
-    /**
-     * Obtiene los aportes de ley configurados (SSO, PARO_FORZOSO, FAOV, etc.)
-     */
+    // Obtiene los aportes de ley configurados
     async getAportesLey() {
         return this.repository.listAportesLey({ active: true });
     }
 
-    /**
-     * Calcula las deducciones de ley para un empleado en un periodo.
-     *
-     * @param {Object} params
-     * @param {number} params.empleadoId
-     * @param {number} params.salarioBase - salario base mensual del empleado
-     * @param {number} params.diasTrabajados - dias trabajados en el periodo (para prorrateo)
-     * @param {number} params.diasPeriodo - total de dias en el periodo
-     * @returns {Object} { deducciones: Array, aportesPatronales: Array, totalDeducciones: number }
-     */
+    // Calcula las deducciones legales del empleado
     async calcularDeduccionesLey({ empleadoId, salarioBase, diasTrabajados, diasPeriodo }) {
         const aportes = await this.getAportesLey();
 
-        // Prorrateo por dias trabajados (Bloque 4)
         let salarioBaseProrrateado = salarioBase;
         if (diasTrabajados && diasPeriodo && diasTrabajados < diasPeriodo) {
             salarioBaseProrrateado = Math.round(
@@ -63,8 +35,6 @@ class VenezuelanPayroll {
         let totalDeducciones = 0;
 
         for (const aporte of aportes) {
-            // Solo calcular los que son deduccion al empleado (tipo DEDUCCION en concepto)
-            // Los aportes patronales son informativos
             const concepto = await this.repository.getConceptByCode(aporte.codigo);
             if (!concepto || !concepto.active) continue;
 
@@ -115,10 +85,7 @@ class VenezuelanPayroll {
         };
     }
 
-    /**
-     * Calcula los aportes patronales (costo del empleador, informativo).
-     * No se descuentan del empleado.
-     */
+    // Calcula los aportes del empleador
     async calcularAportesPatronales({ salarioBase, diasTrabajados, diasPeriodo }) {
         const aportes = await this.getAportesLey();
 
@@ -173,10 +140,7 @@ class VenezuelanPayroll {
         };
     }
 
-    /**
-     * Verifica si un empleado tiene un despido registrado y calcula
-     * los dias trabajados en el periodo para prorrateo.
-     */
+    // Calcula dias trabajados considerando despidos
     async getDiasTrabajadosPeriodo({ empleadoId, periodoStart, periodoEnd }) {
         const despido = await this.repository.getDespidoByEmployee(empleadoId);
 

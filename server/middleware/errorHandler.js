@@ -1,10 +1,11 @@
-// Manejo centralizado de errores
+// Maneja y formatea los errores de la API
+
 module.exports = function errorHandler(err, req, res, next) {
+    // Delega el error si ya se enviaron las cabeceras
     if (res.headersSent) {
         return next(err);
     }
 
-    // Error de JSON mal formado producido por express.json().
     if (err && err.type === 'entity.parse.failed') {
         return res.status(400).json({
             success: false,

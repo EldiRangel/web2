@@ -2,30 +2,27 @@
 
 const { ForbiddenError } = require('../errors/AppError');
 const PayrollRepository = require('../repositories/PayrollRepository');
+const { round2, sum } = require('../utils/money');
 
-function round2(value) {
-    return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
-}
-
-function sum(values) {
-    return values.reduce((total, value) => total + (Number(value) || 0), 0);
-}
-
+// Obtiene el periodo actual
 function currentPeriodCode(now = new Date()) {
     const year = now.getFullYear();
     const month = String(now.getMonth() + 1).padStart(2, '0');
     return `${year}-${month}`;
 }
 
+// Filtra items por estado
 function statusOf(items, statuses) {
     return items.filter(item => statuses.includes(String(item.status || '').toUpperCase()));
 }
 
 class EmployeePortalService {
+    
     constructor(repository = new PayrollRepository()) {
         this.repository = repository;
     }
 
+    // Resuelve el empleado ligado al usuario
     async resolveEmployee(userId) {
         const employee = await this.repository.getEmployeeByUserId(userId);
         if (!employee) {
@@ -36,6 +33,7 @@ class EmployeePortalService {
         return employee;
     }
 
+    // Reune recibos, movimientos y prestamos del empleado
     async getAccount(userId) {
         const empleado = await this.resolveEmployee(userId);
         const periodoActual = currentPeriodCode();
@@ -53,6 +51,7 @@ class EmployeePortalService {
             .sort((a, b) => String(b.code).localeCompare(String(a.code)))
             .slice(0, 6);
 
+        // Arma los recibos de los ultimos periodos
         const receipts = [];
         for (const period of orderedPeriods) {
             try {
@@ -78,6 +77,7 @@ class EmployeePortalService {
             }
         }
 
+        // Filtra los movimientos aprobados del periodo
         const bonosAprobados = statusOf(
             bonuses.filter(item => item.periodCode === periodoActual),
             ['APROBADO']
@@ -93,6 +93,7 @@ class EmployeePortalService {
         const prestamosActivos = statusOf(loans, ['ACTIVO', 'VIGENTE']);
         const prestamosPendientes = statusOf(loans, ['PENDIENTE']);
 
+        // Compone la respuesta del portal
         return {
             empleado,
             generadoEn: new Date().toISOString(),

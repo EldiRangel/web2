@@ -5,6 +5,7 @@ const { normalizePositiveInteger } = require('../security/permissionKeys');
 
 const PERIOD_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
 
+// Comprueba que el valor sea un objeto simple
 function isPlainObject(value) {
     if (value === null || typeof value !== 'object' || Array.isArray(value)) {
         return false;
@@ -13,6 +14,7 @@ function isPlainObject(value) {
     return prototype === Object.prototype || prototype === null;
 }
 
+// Normaliza los parametros de la operacion
 function ensureParams(params) {
     if (params === undefined || params === null) {
         return {};
@@ -23,6 +25,7 @@ function ensureParams(params) {
     return params;
 }
 
+// Valida un enum opcional
 function optionalEnum(params, field, allowed, defaultValue) {
     const value = params[field];
 
@@ -44,10 +47,12 @@ function optionalEnum(params, field, allowed, defaultValue) {
     return normalized;
 }
 
+// Exige un entero positivo
 function requirePositiveIntegerParam(params, field) {
     return normalizePositiveInteger(params[field], field);
 }
 
+// Valida un entero positivo opcional
 function optionalPositiveIntegerParam(params, field) {
     const value = params[field];
 
@@ -58,6 +63,7 @@ function optionalPositiveIntegerParam(params, field) {
     return normalizePositiveInteger(value, field);
 }
 
+// Valida el formato del periodo
 function validatePeriod(value, field = 'periodo') {
     if (typeof value !== 'string' || !PERIOD_PATTERN.test(value.trim())) {
         throw new ValidationError(`El campo "${field}" debe tener el formato YYYY-MM.`);
@@ -65,10 +71,12 @@ function validatePeriod(value, field = 'periodo') {
     return value.trim();
 }
 
+// Exige un periodo valido
 function requirePeriodParam(params, field = 'periodo') {
     return validatePeriod(params[field], field);
 }
 
+// Valida un periodo opcional
 function optionalPeriodParam(params, field = 'periodo') {
     const value = params[field];
 
@@ -79,6 +87,7 @@ function optionalPeriodParam(params, field = 'periodo') {
     return validatePeriod(value, field);
 }
 
+// Valida una lista de empleados
 function employeeIdsParam(params, field = 'empleadoIds') {
     const value = params[field];
 
@@ -100,6 +109,7 @@ function employeeIdsParam(params, field = 'empleadoIds') {
     return [...unique];
 }
 
+// Exige confirmacion explicita
 function requireTrueParam(params, field) {
     if (params[field] !== true) {
         throw new ValidationError(`El campo "${field}" debe ser true para confirmar la operacion.`);

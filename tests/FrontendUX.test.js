@@ -21,14 +21,13 @@ function server(...segments) {
     return fs.readFileSync(path.join(serverDir, ...segments), 'utf8');
 }
 
-// Los archivos compartidos se copiaron a frontend/src durante la migración.
-// Estas tres rutas heredadas conservan las aserciones de UX sobre el mismo
-// contenido, que ahora vive dentro del árbol de Vite.
+// Las aserciones de UX leen el código real desde las capas de frontend/src.
+// Las rutas heredadas se conservan solo como puentes de compatibilidad.
 function read(...segments) {
     const key = segments.join('/');
     if (key === 'css/style.css') return src('styles.css');
-    if (key === 'js/api.js') return src('apiCore.js');
-    if (key === 'js/ui.js') return src('uiCore.js');
+    if (key === 'js/api.js') return src('infrastructure', 'apiCore.js');
+    if (key === 'js/ui.js') return src('presentation', 'uiCore.js');
     throw new Error(`Ruta sin equivalente React: ${key}`);
 }
 
@@ -61,12 +60,12 @@ test('un refresh fallido se muestra antes de volver al login', () => {
 });
 
 test('el logout no redirige cuando el servidor responde un error', () => {
-    const session = src('session.jsx');
+    const session = src('infrastructure', 'session.jsx');
     assert.match(session, /!result \|\| \(!result\.ok && result\.status !== 401\)/);
     assert.match(session, /'Logout'/);
     assert.doesNotMatch(session, /finally\s*\{[\s\S]{0,120}window\.location\.replace\('\/login'\)/);
 
-    const portal = src('pages', 'EmployeePortalPage.jsx');
+    const portal = src('presentation', 'pages', 'EmployeePortalPage.jsx');
     assert.match(portal, /await logout\(\);/);
     assert.match(portal, /setLoggingOut\(false\)/);
 });
@@ -94,7 +93,7 @@ test('el menu lateral se contrae y se expande con animacion visible', () => {
 });
 
 test('el sidebar no muestra la marca ni el subtitulo del sistema', () => {
-    const shell = src('AppShell.jsx');
+    const shell = src('app', 'AppShell.jsx');
 
     assert.doesNotMatch(shell, /sidebar-brand/);
     assert.doesNotMatch(shell, /brand-mark/);
@@ -116,38 +115,38 @@ test('los encabezados de gestion no muestran titulo ni subtitulo', () => {
     ];
 
     for (const page of pages) {
-        const source = src('pages', page);
+        const source = src('presentation', 'pages', page);
         assert.doesNotMatch(source, /<PageHeader\s+title=/);
         assert.doesNotMatch(source, /<PageHeader\s+title="[^"]+"\s+subtitle=/);
     }
 
-    assert.doesNotMatch(src('pages', 'CorreosPage.jsx'), /<PageHeader\s+title="[^"]+"\s+subtitle=/);
+    assert.doesNotMatch(src('presentation', 'pages', 'CorreosPage.jsx'), /<PageHeader\s+title="[^"]+"\s+subtitle=/);
 
-    const components = src('components.jsx');
+    const components = src('presentation', 'components.jsx');
     assert.match(components, /\{title && <h2>\{title\}<\/h2>\}/);
 });
 
 test('la navegacion y los tabs exponen estado accesible', () => {
-    const shell = src('AppShell.jsx');
+    const shell = src('app', 'AppShell.jsx');
     assert.match(shell, /aria-expanded=\{!collapsed\}/);
     assert.match(shell, /aria-expanded=\{mobileOpen\}/);
     assert.match(shell, /aria-current=\{active \? 'page' : undefined\}/);
 
-    const tabs = src('portal', 'PortalTabs.jsx');
+    const tabs = src('presentation', 'portal', 'PortalTabs.jsx');
     assert.match(tabs, /role="tablist"/);
     assert.match(tabs, /aria-selected=\{selected\}/);
     assert.match(tabs, /data-tab=\{tab\.id\}/);
 
-    const panel = src('portal', 'PortalPanel.jsx');
+    const panel = src('presentation', 'portal', 'PortalPanel.jsx');
     assert.match(panel, /role="tabpanel"/);
 });
 
 test('las listas grandes se paginan en el cliente y en el servidor', () => {
-    const components = src('components.jsx');
+    const components = src('presentation', 'components.jsx');
     assert.match(components, /aria-label="Paginación de resultados"/);
     assert.match(components, /className="pagination-size"/);
 
-    const employees = src('pages', 'EmployeesPage.jsx');
+    const employees = src('presentation', 'pages', 'EmployeesPage.jsx');
     assert.match(employees, /useSearchParams\(\)/);
     assert.match(employees, /<Pagination/);
 
@@ -159,7 +158,7 @@ test('las listas grandes se paginan en el cliente y en el servidor', () => {
 });
 
 test('el portal no anuncia exito cuando la actualizacion fallo', () => {
-    const source = src('pages', 'EmployeePortalPage.jsx');
+    const source = src('presentation', 'pages', 'EmployeePortalPage.jsx');
     assert.match(source, /const updated = await loadAccount\(\{ silent: true \}\)/);
     assert.match(source, /if \(updated\) toast\('Datos actualizados\.'/);
 });
@@ -169,7 +168,7 @@ test('la busqueda de empleados viaja al servidor y se refleja en la URL', () => 
     assert.match(api, /busqueda = ''/);
     assert.match(api, /estado, limite, offset, paginado, busqueda, orden, direccion/);
 
-    const employees = src('pages', 'EmployeesPage.jsx');
+    const employees = src('presentation', 'pages', 'EmployeesPage.jsx');
     assert.match(employees, /useSearchParams\(\)/);
     assert.match(employees, /id="employee-search"/);
     assert.match(employees, /setParams\(next\)/);
@@ -183,17 +182,17 @@ test('la busqueda de empleados viaja al servidor y se refleja en la URL', () => 
 });
 
 test('la carga usa skeletons y los contadores anuncian cambios', () => {
-    const uiJsx = src('ui.jsx');
+    const uiJsx = src('presentation', 'ui.jsx');
     assert.match(uiJsx, /export function SkeletonBlock/);
 
     const ui = read('js', 'ui.js');
     assert.match(ui, /export function skeletonBlock/);
     assert.match(ui, /role="status" aria-live="polite"/);
 
-    const dashboard = src('DashboardPage.jsx');
+    const dashboard = src('presentation', 'DashboardPage.jsx');
     assert.match(dashboard, /<SkeletonBlock rows=\{7\} \/>/);
 
-    const employees = src('pages', 'EmployeesPage.jsx');
+    const employees = src('presentation', 'pages', 'EmployeesPage.jsx');
     assert.match(employees, /id="employee-count" aria-live="polite"/);
 
     const css = read('css', 'style.css');
@@ -211,7 +210,7 @@ test('el movil evita el auto-zoom y respeta el area segura', () => {
 });
 
 test('el panel guia el flujo de nomina con pasos accesibles', () => {
-    const dashboard = src('DashboardPage.jsx');
+    const dashboard = src('presentation', 'DashboardPage.jsx');
     assert.match(dashboard, /function buildFlowSteps/);
     assert.match(dashboard, /aria-current=\{current \? 'step' : undefined\}/);
     assert.match(dashboard, /className="stepper"/);
@@ -223,7 +222,7 @@ test('el panel guia el flujo de nomina con pasos accesibles', () => {
 });
 
 test('los errores de formulario se asocian al campo', () => {
-    const dashboard = src('DashboardPage.jsx');
+    const dashboard = src('presentation', 'DashboardPage.jsx');
     assert.match(dashboard, /htmlFor="period-code"/);
     assert.match(dashboard, /aria-invalid=\{Boolean\(periodErrors\.periodo\)\}/);
     assert.match(
@@ -231,10 +230,10 @@ test('los errores de formulario se asocian al campo', () => {
         /aria-describedby=\{periodErrors\.periodo \? 'period-code-error' : undefined\}/
     );
 
-    const dialogs = src('pages', 'employeeDialogs.jsx');
+    const dialogs = src('presentation', 'pages', 'employeeDialogs.jsx');
     assert.match(dialogs, /aria-invalid=\{Boolean\(form\.errors\.codigo\)\}/);
 
-    const components = src('components.jsx');
+    const components = src('presentation', 'components.jsx');
     assert.match(components, /id=\{`\$\{htmlFor\}-error`\}/);
 
     const css = read('css', 'style.css');
@@ -258,12 +257,12 @@ test('los codigos y estados se muestran con texto humano', () => {
     assert.match(ui, /export function formatPeriodCode/);
     assert.match(ui, /Semana \$\{part\.slice\(1\)\}/);
 
-    const dashboard = src('DashboardPage.jsx');
+    const dashboard = src('presentation', 'DashboardPage.jsx');
     assert.match(dashboard, /periodLabel\(period\)/);
 });
 
 test('la paleta de comandos se abre con Ctrl/Cmd+K sin JS inline', () => {
-    const shell = src('AppShell.jsx');
+    const shell = src('app', 'AppShell.jsx');
     assert.match(shell, /aria-keyshortcuts="Control\+K Meta\+K"/);
     assert.match(shell, /event\.ctrlKey \|\| event\.metaKey/);
     assert.match(shell, /role="listbox"/);
@@ -277,7 +276,7 @@ test('la paleta de comandos se abre con Ctrl/Cmd+K sin JS inline', () => {
 });
 
 test('las aprobaciones en masa usan casillas y una barra accesible', () => {
-    const bulk = src('pages', 'BulkApprovalTable.jsx');
+    const bulk = src('presentation', 'pages', 'BulkApprovalTable.jsx');
     assert.match(bulk, /export function useBulkSelection/);
     assert.match(bulk, /className="bulk-bar"/);
     assert.match(bulk, /id="bulk-count" aria-live="polite"/);
@@ -290,7 +289,7 @@ test('las aprobaciones en masa usan casillas y una barra accesible', () => {
 });
 
 test('la tabla admite orden, columnas, densidad y tamano de pagina', () => {
-    const employees = src('pages', 'EmployeesPage.jsx');
+    const employees = src('presentation', 'pages', 'EmployeesPage.jsx');
     assert.match(employees, /const PREFS_KEY = 'nomina\.ui\.prefs'/);
     assert.match(employees, /density-\$\{prefs\.density\}/);
     assert.match(employees, /aria-sort=\{active \? \(direction === 'ASC' \? 'ascending' : 'descending'\) : 'none'\}/);
@@ -321,7 +320,7 @@ test('el servidor sirve el build React sin depender de la carpeta client', () =>
 });
 
 test('el movil tiene navegacion inferior con acceso al menu', () => {
-    const shell = src('AppShell.jsx');
+    const shell = src('app', 'AppShell.jsx');
     assert.match(shell, /className="bottom-nav"/);
     assert.match(shell, /className="bottom-nav-item"/);
     assert.match(shell, /aria-label="Ver más secciones"/);
@@ -337,30 +336,30 @@ test('el movil tiene navegacion inferior con acceso al menu', () => {
 test('la pantalla de login ya no ofrece cuentas demo', () => {
     const files = [
         'index.html',
-        'src/App.jsx',
-        'src/LoginPage.jsx',
-        'src/pages/EmployeePortalPage.jsx'
+        'src/app/App.jsx',
+        'src/presentation/LoginPage.jsx',
+        'src/presentation/pages/EmployeePortalPage.jsx'
     ];
 
     for (const file of files) {
         const source = frontend(...file.split('/'));
         assert.doesNotMatch(source, /ana@example\.com|empleado@example\.com|password123/i, file);
     }
-    assert.match(src('LoginPage.jsx'), /¿Eres empleado\?/);
+    assert.match(src('presentation', 'LoginPage.jsx'), /¿Eres empleado\?/);
 });
 
 test('el administrador corrige empleados y gestiona correo y acceso desde Correos', () => {
-    const dialogs = src('pages', 'employeeDialogs.jsx');
+    const dialogs = src('presentation', 'pages', 'employeeDialogs.jsx');
     assert.match(dialogs, /PayrollApi\.updateEmployee\(\{ empleadoId: employee\.id, \.\.\.data \}\)/);
     assert.match(dialogs, /if \(edit\) data\.correo = employee && employee\.correo/);
     assert.doesNotMatch(dialogs, /EmployeeAccessDialog|grantEmployeeAccess|Correo \(opcional\)/);
 
-    const correos = src('pages', 'CorreosPage.jsx');
+    const correos = src('presentation', 'pages', 'CorreosPage.jsx');
     assert.match(correos, /Correo y acceso del empleado/);
     assert.match(correos, /id="employee-access-email-form"/);
     assert.match(correos, /PayrollApi\.saveEmployeeAccess\(\{/);
 
-    const dashboard = src('DashboardPage.jsx');
+    const dashboard = src('presentation', 'DashboardPage.jsx');
     assert.match(dashboard, /id="create-period-form"/);
     assert.match(dashboard, /Api\.createPeriod\(/);
     assert.match(dashboard, /onSubmit=\{createPeriod\}/);
@@ -388,16 +387,16 @@ test('el administrador corrige empleados y gestiona correo y acceso desde Correo
 });
 
 test('el ciclo de solicitud de prestamos no usa manejadores inline', () => {
-    const tabs = src('portal', 'PortalTabs.jsx');
+    const tabs = src('presentation', 'portal', 'PortalTabs.jsx');
     assert.match(tabs, /data-tab=\{tab\.id\}/);
 
-    const loans = src('portal', 'LoansPanel.jsx');
+    const loans = src('presentation', 'portal', 'LoansPanel.jsx');
     assert.match(loans, /id="loan-request-form"/);
     assert.match(loans, /onSubmit=\{handleSubmit\}/);
     assert.match(loans, /Api\.requestLoan\(/);
     assert.match(loans, /loans\.solicitudes/);
 
-    const page = src('pages', 'PrestamosPage.jsx');
+    const page = src('presentation', 'pages', 'PrestamosPage.jsx');
     assert.match(page, /data-approve-loan=\{item\.id\}/);
     assert.match(page, /data-reject-loan=\{item\.id\}/);
     assert.match(page, /data-reject-note=\{item\.id\}/);
@@ -432,12 +431,12 @@ test('el portal del empleado tiene una estructura de escritorio', () => {
     assert.match(css, /\[data-panel="prestamos"\]/);
     assert.match(css, /grid-template-columns: repeat\(4, minmax\(0, 1fr\)\)/);
 
-    const tabs = src('portal', 'PortalTabs.jsx');
+    const tabs = src('presentation', 'portal', 'PortalTabs.jsx');
     assert.equal((tabs.match(/id: '(resumen|recibos|movimientos|prestamos)'/g) || []).length, 4);
 });
 
 test('el panel usa un selector de periodo y no muestra titulo ni accesos rapidos', () => {
-    const dashboard = src('DashboardPage.jsx');
+    const dashboard = src('presentation', 'DashboardPage.jsx');
     const css = read('css', 'style.css');
 
     assert.doesNotMatch(dashboard, /Vista general de la nomina, pendientes y accesos rapidos/);

@@ -9,6 +9,7 @@ const {
 } = require('./permissionKeys');
 
 class PermissionOptionMap extends Map {
+
     add(key, value) {
         const normalizedKey = normalizePermissionOptionKey(key);
         const normalizedValue = validatePermissionValue(value);
@@ -29,7 +30,7 @@ class PermissionOptionMap extends Map {
         super.set(normalizedKey, normalizedValue);
         return this;
     }
-
+   
     removeProfile(profileId) {
         const normalizedProfileId = normalizePositiveInteger(profileId, 'profileId');
 

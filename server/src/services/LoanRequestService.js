@@ -1,3 +1,4 @@
+// Gestiona solicitudes de prestamo del portal y su aprobacion
 'use strict';
 
 const {
@@ -11,6 +12,7 @@ const PERIODO_MENSUAL = /^\d{4}-(0[1-9]|1[0-2])$/;
 const MAX_MONTO = 100000000;
 const MAX_CUOTAS = 24;
 
+// Valida y convierte un monto a centavos
 function money(value, field) {
     const number = Number(value);
     if (!Number.isFinite(number) || number <= 0) {
@@ -23,6 +25,7 @@ function money(value, field) {
     return cents;
 }
 
+// Valida y recorta un campo de texto opcional
 function text(value, field, maxLength) {
     if (value === null || value === undefined || value === '') return null;
     if (typeof value !== 'string') {
@@ -36,10 +39,12 @@ function text(value, field, maxLength) {
 }
 
 class LoanRequestService {
+    // Inyecta el repositorio de nomina
     constructor(repository = new PayrollRepository()) {
         this.repository = repository;
     }
 
+    // Crea la solicitud para el empleado vinculado al usuario
     async solicitar({ userId, monto, cuotas, motivo = '' }) {
         const empleado = await this.repository.getEmployeeByUserId(userId);
         if (!empleado) {
@@ -76,11 +81,13 @@ class LoanRequestService {
         return this.toDto(solicitud);
     }
 
+    // Lista las solicitudes pendientes
     async listarPendientes() {
         const solicitudes = await this.repository.listPendingLoanRequests();
         return solicitudes.map(item => this.toDto(item));
     }
 
+    // Aprueba o rechaza una solicitud
     async resolver({ loanId, accion, periodoInicio = null, motivo = null, userId = null }) {
         const id = Number(loanId);
         if (!Number.isSafeInteger(id) || id <= 0) {
@@ -120,6 +127,7 @@ class LoanRequestService {
         return this.toDto(resuelta);
     }
 
+    // Convierte la solicitud a respuesta para el cliente
     toDto(item) {
         return {
             id: item.id,

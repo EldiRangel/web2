@@ -2,10 +2,7 @@
 
 const { NotFoundError, ConflictError, ValidationError } = require('../errors/AppError');
 const PayrollRepository = require('../repositories/PayrollRepository');
-
-function round2(value) {
-    return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
-}
+const { round2 } = require('../utils/money');
 
 class HorasExtras {
     constructor(repository = new PayrollRepository()) {
@@ -40,6 +37,7 @@ class HorasExtras {
         }));
     }
 
+    // Valida y registra horas extras
     async registrar({ empleadoId, periodo, fecha, horas, tarifaHora, factor, conceptoId, creadoPor }) {
         if (!Number.isSafeInteger(empleadoId) || empleadoId <= 0) {
             throw new ValidationError('El campo empleadoId es obligatorio y debe ser un entero positivo.');
@@ -101,6 +99,7 @@ class HorasExtras {
         };
     }
 
+    // Aprueba un registro de horas extras
     async aprobar({ horasExtraId, aprobadoPor }) {
         if (!Number.isSafeInteger(horasExtraId) || horasExtraId <= 0) {
             throw new ValidationError('El campo horasExtraId es obligatorio y debe ser un entero positivo.');

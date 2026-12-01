@@ -4,25 +4,27 @@ const isProduction = process.env.NODE_ENV === 'production';
 
 let jwtWarningShown = false;
 
+// Exige una variable de entorno obligatoria 
 function requireEnv(name, { minLength = 0 } = {}) {
     const value = process.env[name];
     if (!value || (minLength && String(value).length < minLength)) {
         throw new Error(
             `${name} es obligatorio` +
             (minLength ? ` y debe tener al menos ${minLength} caracteres` : '') +
-            ' cuando NODE_ENV=production'
+            ' de manera obligatoria '
         );
     }
     return value;
 }
 
+// Obtiene el JWT 
 function getJwtSecret() {
     if (isProduction) return requireEnv('JWT_SECRET', { minLength: 32 });
 
     if (!process.env.JWT_SECRET && !jwtWarningShown) {
         jwtWarningShown = true;
         console.warn(
-            '[Seguridad] JWT_SECRET no definido: se usa un secreto solo de desarrollo. ' +
+            'falta el JWT ' +
             'Configuralo antes de exponer el servidor.'
         );
     }
@@ -34,12 +36,14 @@ function parseBoolean(value, fallback) {
     return /^(1|true|yes|on)$/i.test(String(value));
 }
 
+// cookie
 function cookiePolicy() {
     const secure = parseBoolean(process.env.COOKIE_SECURE, isProduction);
     const sameSite = process.env.COOKIE_SAMESITE || (secure ? 'none' : 'lax');
     return { secure, sameSite };
 }
 
+// configuracion de proxies
 function trustProxy() {
     const raw = process.env.TRUST_PROXY;
     if (raw === undefined || raw === '' || /^(0|false|no|off)$/i.test(raw)) return false;
@@ -47,6 +51,7 @@ function trustProxy() {
     return /^(true|1|yes|on)$/i.test(raw);
 }
 
+// Obtiene la lista CORS 
 function corsOrigins() {
     return String(process.env.CORS_ORIGIN || '')
         .split(',')
@@ -62,7 +67,6 @@ function validateProductionConfig() {
 
 module.exports = {
     isProduction,
-    requireEnv,
     getJwtSecret,
     cookiePolicy,
     corsOrigins,

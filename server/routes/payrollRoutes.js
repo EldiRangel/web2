@@ -6,7 +6,7 @@ const MailOutboxService = require('../src/services/MailOutboxService');
 const EmployeePortalService = require('../src/services/EmployeePortalService');
 const LoanRequestService = require('../src/services/LoanRequestService');
 const PayrollRepository = require('../src/repositories/PayrollRepository');
-const requireSession = require('../middleware/requireSession');
+const requireSession = require('../src/middleware/authMiddleware');
 const createProfileGuards = require('../src/security/profileGuards');
 
 const pdfService = new PayrollPdfService();
@@ -24,7 +24,6 @@ const PERIODO_REGEX = /^\d{4}-(0[1-9]|1[0-2])$/;
 function isValidPeriodo(periodo) {
     return typeof periodo === 'string' && PERIODO_REGEX.test(periodo);
 }
-
 function sendPortalError(res, error) {
     const status = Number(error && error.status) || 500;
     if (status >= 500) console.error('[Portal Empleado]', error);
@@ -37,6 +36,7 @@ function sendPortalError(res, error) {
     });
 }
 
+// Responde errores con codigo y mensaje seguro
 function sendRouteError(res, error, context, fallback) {
     const status = Number(error && error.status) || 500;
     if (status >= 500) console.error(`[${context}]`, error);
@@ -47,9 +47,7 @@ function sendRouteError(res, error, context, fallback) {
     });
 }
 
-// ----------------------------------------------------------------------------
-// Portal del empleado: solo datos del usuario autenticado
-// ----------------------------------------------------------------------------
+// Devuelve la cuenta del empleado 
 router.get('/api/portal/mi-cuenta', requireSession, async (req, res) => {
     try {
         const account = await portalService.getAccount(req.securityContext.userId);
@@ -59,8 +57,7 @@ router.get('/api/portal/mi-cuenta', requireSession, async (req, res) => {
     }
 });
 
-// El empleado solo puede solicitar para la ficha vinculada a su usuario: el
-// servicio resuelve al empleado desde la sesion, nunca desde el cuerpo.
+//solicitar prestamo
 router.post('/api/portal/prestamos/solicitudes', requireSession, async (req, res) => {
     try {
         const { monto, cuotas, motivo } = req.body || {};
@@ -85,7 +82,8 @@ router.post('/api/portal/prestamos/solicitudes', requireSession, async (req, res
     }
 });
 
-// Bandeja de nomina: las solicitudes PENDIENTE llegan aqui para su decision.
+
+// Lista las solicitudes de prestamo pendientes
 router.get('/api/payroll/prestamos/solicitudes', requireSession, requirePrivileged, async (req, res) => {
     try {
         const solicitudes = await loanRequestService.listarPendientes();
@@ -100,6 +98,7 @@ router.get('/api/payroll/prestamos/solicitudes', requireSession, requirePrivileg
     }
 });
 
+// Aprueba o rechaza una solicitud de prestamo
 router.post('/api/payroll/prestamos/solicitudes/:id/resolver', requireSession, requireWrite, async (req, res) => {
     try {
         const { accion, periodoInicio, motivo } = req.body || {};
@@ -127,9 +126,7 @@ router.post('/api/payroll/prestamos/solicitudes/:id/resolver', requireSession, r
     }
 });
 
-// ----------------------------------------------------------------------------
-// PDF de recibo individual (Bloque 5)
-// ----------------------------------------------------------------------------
+// Genera el PDF del recibo de un empleado
 router.get('/api/payroll/pdf/recibo', requireSession, async (req, res) => {
     try {
         const { periodo, empleadoId } = req.query;
@@ -178,9 +175,7 @@ router.get('/api/payroll/pdf/recibo', requireSession, async (req, res) => {
     }
 });
 
-// ----------------------------------------------------------------------------
-// PDF de reporte de nomina por periodo (Bloque 5)
-// ----------------------------------------------------------------------------
+// Genera el PDF del reporte de nomina
 router.get('/api/payroll/pdf/reporte', requireSession, requirePrivileged, async (req, res) => {
     try {
         const { periodo } = req.query;
@@ -208,9 +203,7 @@ router.get('/api/payroll/pdf/reporte', requireSession, requirePrivileged, async 
     }
 });
 
-// ----------------------------------------------------------------------------
-// Correos outbox (Bloque 6)
-// ----------------------------------------------------------------------------
+// Lista la cola de correos salientes
 router.get('/api/mail/outbox', requireSession, requirePrivileged, async (req, res) => {
     try {
         const { estado, limite, offset, paginado } = req.query;
@@ -230,24 +223,7 @@ router.get('/api/mail/outbox', requireSession, requirePrivileged, async (req, re
     }
 });
 
-router.get('/api/mail/outbox/:id', requireSession, requirePrivileged, async (req, res) => {
-    try {
-        // TODO: implementar obtener un correo por id con cuerpo completo
-        return res.status(501).json({
-            success: false,
-            message: 'Endpoint no implementado'
-        });
-    } catch (error) {
-        return res.status(500).json({
-            success: false,
-            message: 'Error al obtener el correo'
-        });
-    }
-});
-
-// ----------------------------------------------------------------------------
-// Conceptos de nomina (Bloque 3)
-// ----------------------------------------------------------------------------
+// Lista los conceptos de nomina
 router.get('/api/payroll/conceptos', requireSession, async (req, res) => {
     try {
         const { categoria, tipo, active } = req.query;
@@ -266,6 +242,7 @@ router.get('/api/payroll/conceptos', requireSession, async (req, res) => {
     }
 });
 
+// Lista los aportes de ley activos
 router.get('/api/payroll/aportes-ley', requireSession, async (req, res) => {
     try {
         const aportes = await repository.listAportesLey({ active: true });
@@ -279,9 +256,7 @@ router.get('/api/payroll/aportes-ley', requireSession, async (req, res) => {
     }
 });
 
-// ----------------------------------------------------------------------------
-// Periodos de nomina (soporte de selectores del frontend)
-// ----------------------------------------------------------------------------
+// Lista los periodos de nomina
 router.get('/api/payroll/periodos', requireSession, async (req, res) => {
     try {
         const periodos = await repository.listPeriods();
@@ -296,6 +271,7 @@ router.get('/api/payroll/periodos', requireSession, async (req, res) => {
 });
 
 // viewer y el portal del empleado pueden consultar periodos, pero no crearlos.
+// Crea un periodo de nomina
 router.post('/api/payroll/periodos', requireSession, requireWrite, async (req, res) => {
     try {
         const { periodo, fechaInicio, fechaFin, fechaPago } = req.body || {};
@@ -324,8 +300,8 @@ router.post('/api/payroll/periodos', requireSession, requireWrite, async (req, r
     }
 });
 
-// Correo y acceso al portal del empleado. El usuario se vincula a la misma
-// persona del empleado, que es lo que EmployeePortalService valida en /mi-cuenta.
+
+// Crea o actualiza el acceso del empleado al portal
 router.post('/api/payroll/empleados/:empleadoId/acceso', requireSession, requireWrite, async (req, res) => {
     const empleadoId = Number(req.params.empleadoId);
     if (!Number.isSafeInteger(empleadoId) || empleadoId <= 0) {
@@ -387,9 +363,8 @@ router.post('/api/payroll/empleados/:empleadoId/acceso', requireSession, require
     }
 });
 
-// ----------------------------------------------------------------------------
-// Registros de tiempo (listado para la bandeja de aprobacion)
-// ----------------------------------------------------------------------------
+
+// Lista los registros de tiempo
 router.get('/api/payroll/tiempos', requireSession, requirePrivileged, async (req, res) => {
     try {
         const { employeeId, estado, limite } = req.query;
@@ -408,9 +383,8 @@ router.get('/api/payroll/tiempos', requireSession, requirePrivileged, async (req
     }
 });
 
-// ----------------------------------------------------------------------------
-// Despidos (Bloque 4)
-// ----------------------------------------------------------------------------
+
+// Lista los despidos registrados
 router.get('/api/payroll/despidos', requireSession, requirePrivileged, async (req, res) => {
     try {
         const { employeeId, periodo } = req.query;
@@ -428,7 +402,7 @@ router.get('/api/payroll/despidos', requireSession, requirePrivileged, async (re
     }
 });
 
-// Mutacion: viewer puede consultar despidos, pero no puede registrarlos.
+// Registra un despido
 router.post('/api/payroll/despidos', requireSession, requireWrite, async (req, res) => {
     try {
         const { employeeId, fechaEfecto, motivo, tipoContrato } = req.body || {};
