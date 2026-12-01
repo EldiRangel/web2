@@ -63,6 +63,22 @@ function validateProductionConfig() {
     requireEnv('SESSION_SECRET', { minLength: 16 });
     requireEnv('JWT_SECRET', { minLength: 32 });
     requireEnv('DB_PASSWORD');
+
+    // En produccion la sesion solo puede viajar por HTTPS.
+    if (!cookiePolicy().secure) {
+        throw new Error(
+            'COOKIE_SECURE debe ser true cuando NODE_ENV=production. ' +
+            'No expongas el sistema por HTTP.'
+        );
+    }
+
+    // El servidor no termina TLS: necesita un proxy HTTPS delante.
+    if (trustProxy() === false) {
+        throw new Error(
+            'TRUST_PROXY debe configurarse cuando NODE_ENV=production ' +
+            'detras de un proxy HTTPS (por ejemplo, TRUST_PROXY=1).'
+        );
+    }
 }
 
 module.exports = {

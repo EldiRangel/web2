@@ -1,4 +1,33 @@
+-- ============================================================================
+-- Modelo de datos de nomina (segun diagrama del profesor)
+--
+-- Se ejecuta DESPUES de schema.sql y security.sql, porque reutiliza:
+--   person -> empleados (person_id)
+--   users  -> auditoria de calculo/cierre
+--
+-- Entidades implementadas:
+--   PAY_PERIODS            -> pay_periods
+--   PAYROLL_RUNS           -> payroll_runs
+--   EMPLOYEES              -> employees
+--   BONUS_ENTRIES          -> bonus_entries
+--   EMPLOYEE_LOANS         -> employee_loans
+--   LOAN_INSTALLMENTS      -> loan_installments
+--   EMPLOYEE_DEDUCTIONS    -> employee_deductions
+--   OVERTIME_ENTRIES       -> overtime_entries
+--   EMPLOYEE_COMPENSATIONS -> employee_compensations
+--   PAYROLL_CONCEPTS       -> payroll_concepts
+--   PAYROLL_RESULTS        -> payroll_results
+--   PAYROLL_LINES          -> payroll_lines
+--   PAYROLL_PAYMENTS       -> payroll_payments
+--
+-- El archivo es idempotente y no borra datos.
+-- ============================================================================
+
 BEGIN;
+
+-- ----------------------------------------------------------------------------
+-- EMPLOYEES
+-- ----------------------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS employees (
     id              SERIAL PRIMARY KEY,
@@ -31,6 +60,9 @@ CREATE TABLE IF NOT EXISTS employees (
 
 CREATE INDEX IF NOT EXISTS employees_status_idx ON employees (status);
 
+-- ----------------------------------------------------------------------------
+-- PAY_PERIODS
+-- ----------------------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS pay_periods (
     id            SERIAL PRIMARY KEY,
@@ -59,6 +91,9 @@ CREATE TABLE IF NOT EXISTS pay_periods (
 
 CREATE INDEX IF NOT EXISTS pay_periods_status_idx ON pay_periods (status);
 
+-- ----------------------------------------------------------------------------
+-- PAYROLL_CONCEPTS
+-- ----------------------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS payroll_concepts (
     id               SERIAL PRIMARY KEY,
@@ -74,6 +109,10 @@ CREATE TABLE IF NOT EXISTS payroll_concepts (
     CONSTRAINT payroll_concepts_calc_check
         CHECK (calculation_type IN ('FIJO', 'PORCENTAJE', 'CANTIDAD'))
 );
+
+-- ----------------------------------------------------------------------------
+-- PAYROLL_RUNS
+-- ----------------------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS payroll_runs (
     id                SERIAL PRIMARY KEY,
@@ -97,12 +136,16 @@ CREATE TABLE IF NOT EXISTS payroll_runs (
         CHECK (status IN ('BORRADOR', 'CALCULADA', 'CERRADA', 'CANCELADA'))
 );
 
+-- Un solo run activo por periodo y tipo; los cancelados no bloquean.
 CREATE UNIQUE INDEX IF NOT EXISTS ux_payroll_runs_periodo_tipo_activo
     ON payroll_runs (period_id, run_type)
     WHERE status <> 'CANCELADA';
 
 CREATE INDEX IF NOT EXISTS payroll_runs_status_idx ON payroll_runs (status);
 
+-- ----------------------------------------------------------------------------
+-- PAYROLL_RESULTS
+-- ----------------------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS payroll_results (
     id                SERIAL PRIMARY KEY,
@@ -134,6 +177,10 @@ CREATE TABLE IF NOT EXISTS payroll_results (
 CREATE INDEX IF NOT EXISTS payroll_results_employee_idx
     ON payroll_results (employee_id);
 
+-- ----------------------------------------------------------------------------
+-- PAYROLL_LINES
+-- ----------------------------------------------------------------------------
+
 CREATE TABLE IF NOT EXISTS payroll_lines (
     id           SERIAL PRIMARY KEY,
     result_id    INTEGER NOT NULL
@@ -154,6 +201,9 @@ CREATE TABLE IF NOT EXISTS payroll_lines (
 CREATE INDEX IF NOT EXISTS payroll_lines_result_idx ON payroll_lines (result_id);
 CREATE INDEX IF NOT EXISTS payroll_lines_concept_idx ON payroll_lines (concept_id);
 
+-- ----------------------------------------------------------------------------
+-- PAYROLL_PAYMENTS
+-- ----------------------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS payroll_payments (
     id              SERIAL PRIMARY KEY,
@@ -176,6 +226,9 @@ CREATE TABLE IF NOT EXISTS payroll_payments (
 CREATE INDEX IF NOT EXISTS payroll_payments_run_idx
     ON payroll_payments (run_id);
 
+-- ----------------------------------------------------------------------------
+-- BONUS_ENTRIES
+-- ----------------------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS bonus_entries (
     id          SERIAL PRIMARY KEY,
@@ -197,6 +250,10 @@ CREATE TABLE IF NOT EXISTS bonus_entries (
 
 CREATE INDEX IF NOT EXISTS bonus_entries_period_idx
     ON bonus_entries (period_id, status);
+
+-- ----------------------------------------------------------------------------
+-- OVERTIME_ENTRIES
+-- ----------------------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS overtime_entries (
     id              SERIAL PRIMARY KEY,
@@ -223,6 +280,10 @@ CREATE TABLE IF NOT EXISTS overtime_entries (
 CREATE INDEX IF NOT EXISTS overtime_entries_period_idx
     ON overtime_entries (period_id, status);
 
+-- ----------------------------------------------------------------------------
+-- TIME_ENTRIES (horas normales para empleados con pago POR_HORA)
+-- ----------------------------------------------------------------------------
+
 CREATE TABLE IF NOT EXISTS time_entries (
     id          SERIAL PRIMARY KEY,
     employee_id INTEGER NOT NULL
@@ -247,6 +308,10 @@ CREATE INDEX IF NOT EXISTS time_entries_employee_date_idx
 CREATE INDEX IF NOT EXISTS time_entries_status_idx
     ON time_entries (status, work_date);
 
+-- ----------------------------------------------------------------------------
+-- EMPLOYEE_COMPENSATIONS (percepciones recurrentes / salario)
+-- ----------------------------------------------------------------------------
+
 CREATE TABLE IF NOT EXISTS employee_compensations (
     id             SERIAL PRIMARY KEY,
     employee_id    INTEGER NOT NULL
@@ -268,6 +333,10 @@ CREATE TABLE IF NOT EXISTS employee_compensations (
 CREATE INDEX IF NOT EXISTS employee_compensations_employee_idx
     ON employee_compensations (employee_id, status);
 
+-- ----------------------------------------------------------------------------
+-- EMPLOYEE_DEDUCTIONS (deducciones recurrentes)
+-- ----------------------------------------------------------------------------
+
 CREATE TABLE IF NOT EXISTS employee_deductions (
     id          SERIAL PRIMARY KEY,
     employee_id INTEGER NOT NULL
@@ -288,6 +357,10 @@ CREATE TABLE IF NOT EXISTS employee_deductions (
 
 CREATE INDEX IF NOT EXISTS employee_deductions_employee_idx
     ON employee_deductions (employee_id, status);
+
+-- ----------------------------------------------------------------------------
+-- EMPLOYEE_LOANS y LOAN_INSTALLMENTS
+-- ----------------------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS employee_loans (
     id                 SERIAL PRIMARY KEY,
@@ -331,6 +404,10 @@ CREATE INDEX IF NOT EXISTS loan_installments_period_idx
 CREATE INDEX IF NOT EXISTS loan_installments_loan_idx
     ON loan_installments (loan_id, status);
 
+-- ----------------------------------------------------------------------------
+-- Catalogo de conceptos demo
+-- ----------------------------------------------------------------------------
+
 INSERT INTO payroll_concepts (code, name, concept_type, calculation_type, taxable, active) VALUES
     ('SALARIO_BASE',         'Sueldo base',                'PERCEPCION', 'FIJO',       TRUE,  TRUE),
     ('BONO',                 'Bono',                       'PERCEPCION', 'FIJO',       TRUE,  TRUE),
@@ -341,6 +418,9 @@ INSERT INTO payroll_concepts (code, name, concept_type, calculation_type, taxabl
     ('IMSS',                 'Aportacion IMSS',            'APORTACION', 'PORCENTAJE', FALSE, TRUE)
 ON CONFLICT (code) DO NOTHING;
 
+-- ----------------------------------------------------------------------------
+-- Periodos demo
+-- ----------------------------------------------------------------------------
 
 INSERT INTO pay_periods (code, period_type, start_date, end_date, payment_date, status) VALUES
     ('2026-09', 'MENSUAL', DATE '2026-09-01', DATE '2026-09-30', DATE '2026-09-30', 'CERRADO'),
@@ -349,6 +429,10 @@ INSERT INTO pay_periods (code, period_type, start_date, end_date, payment_date, 
     ('2026-12', 'MENSUAL', DATE '2026-12-01', DATE '2026-12-31', DATE '2026-12-31', 'ABIERTO'),
     ('2027-01', 'MENSUAL', DATE '2027-01-01', DATE '2027-01-31', DATE '2027-01-31', 'ABIERTO')
 ON CONFLICT (code) DO NOTHING;
+
+-- ----------------------------------------------------------------------------
+-- Empleados demo (personas ficticias, sin datos personales reales)
+-- ----------------------------------------------------------------------------
 
 DO $$
 DECLARE
